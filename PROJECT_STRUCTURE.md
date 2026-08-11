@@ -1,0 +1,433 @@
+# Project Structure — SAGIS-DISCORD-BOT
+
+เอกสารนี้คือ **แหล่งอ้างอิงหลักของโครงสร้างโปรเจกต์** ใช้ดูว่าไฟล์อะไรอยู่ที่ไหนและทำหน้าที่อะไร
+
+---
+
+## กฎการดูแลเอกสารนี้
+
+> **ทุกครั้งที่โครงสร้างโปรเจกต์เปลี่ยน ต้องกลับมาอัปเดตไฟล์นี้ในคอมมิตเดียวกัน**
+
+นับว่าเป็น "โครงสร้างเปลี่ยน" เมื่อเกิดเหตุการณ์ใดก็ตามต่อไปนี้:
+
+| เหตุการณ์ | ต้องอัปเดตส่วนไหน |
+|---|---|
+| เพิ่ม / ลบ / เปลี่ยนชื่อ **โฟลเดอร์** | Directory Tree + ตารางของ subproject นั้น |
+| เพิ่ม / ลบ / เปลี่ยนชื่อ **ไฟล์ที่มีบทบาทถาวร** (entry point, config, module หลัก) | Directory Tree + ตารางที่เกี่ยวข้อง |
+| เพิ่ม / ลบ **subproject** ระดับ root | Directory Tree + Root + Scripts |
+| เพิ่ม / ลบ **script** ใน `package.json` ใด ๆ | ตาราง Scripts |
+| เปลี่ยน **entry point** หรือ **port** | ตาราง Entry Points |
+| เพิ่ม dependency ที่มาพร้อมโฟลเดอร์ใหม่ (เช่น `prisma/`) | Directory Tree + ตารางที่เกี่ยวข้อง |
+| เพิ่ม / ลบ / เปลี่ยนชื่อ **ตัวแปร env** | ตาราง Environment Variables + ไฟล์ `.env` ทุกตัวที่เกี่ยวข้อง |
+
+**ไม่ต้อง** อัปเดตเมื่อ: แก้ logic ภายในไฟล์เดิม, เพิ่มไฟล์ชั่วคราว, เพิ่ม route/component ย่อยที่อยู่ในโฟลเดอร์ที่เอกสารอธิบายไว้แล้ว, เปลี่ยนแค่ *ค่า* ของ env ที่มีอยู่แล้ว
+
+เมื่ออัปเดตเสร็จ ให้เพิ่มบรรทัดใหม่ในตาราง [ประวัติการเปลี่ยนแปลง](#ประวัติการเปลี่ยนแปลง) ท้ายไฟล์ด้วย
+
+---
+
+## ภาพรวม
+
+ระบบแบ่งเป็น 2 subproject ที่ **install แยกกัน ไม่ใช้ workspace** ตามข้อกำหนดหัวข้อ 7 ของ requirements doc
+
+| Subproject | Stack | หน้าที่ |
+|---|---|---|
+| `backend/` | Node.js + TypeScript + Fastify | REST API สำหรับ Dashboard และ Discord Bot (คนละ entry point แต่ codebase เดียวกัน) |
+| `frontend/` | Next.js + TypeScript + Tailwind | Web Dashboard สำหรับผู้ดูแล |
+
+`package.json` ที่ root ทำหน้าที่เป็น **script runner เท่านั้น** ไม่ได้เป็น workspace root และไม่ hoist dependency
+
+---
+
+## Directory Tree
+
+```text
+sagis-discord-bot/
+├─ .gitignore
+├─ .env                            # สารบัญรวม env ทุก subproject — ไม่เข้า git, ไม่มี process ไหนอ่าน
+├─ .env.example                    # สารบัญรวมแบบค่าว่าง — เข้า git
+├─ package.json                    # root script runner (concurrently)
+├─ PROJECT_STRUCTURE.md            # ← ไฟล์นี้
+├─ AGENTS.md                       # กฎสำหรับ AI agent
+├─ CLAUDE.md                       # ชี้ไปที่ AGENTS.md
+├─ DISCORD_VOICE_GUARD_INITIAL_REQUIREMENTS(1).md
+│
+├─ backend/
+│  ├─ .env                         # ไม่เข้า git — คัดลอกจาก .env.example
+│  ├─ .env.example
+│  ├─ .gitignore
+│  ├─ README.md
+│  ├─ eslint.config.mjs
+│  ├─ package.json
+│  ├─ tsconfig.json
+│  ├─ prisma/
+│  │  └─ schema.prisma             # data model ตามหัวข้อ 6 ของ requirements
+│  └─ src/
+│     ├─ server.ts                 # entry point: API
+│     ├─ bot.ts                    # entry point: Discord Bot
+│     ├─ api/
+│     │  ├─ app.ts                 # ประกอบ Fastify instance + cors + cookie + routes
+│     │  ├─ lib/
+│     │  │  └─ validate.ts         # zod parse helper (NFR-05)
+│     │  ├─ plugins/
+│     │  │  └─ auth.ts             # requireUser / requireGuildAccess (FR-AUTH-01/02)
+│     │  └─ routes/
+│     │     ├─ health.ts           # GET /health, /ready
+│     │     ├─ auth.ts             # OAuth2 login, callback, logout, me
+│     │     ├─ guilds.ts           # guilds, channels, roles, settings, stats, alerts, export
+│     │     ├─ rules.ts            # rule CRUD + change history
+│     │     ├─ exemptions.ts       # exempt user/role
+│     │     ├─ cooldowns.ts        # active list, evidence, manual release
+│     │     └─ audit.ts            # audit log + ตัวกรอง
+│     ├─ bot/
+│     │  ├─ index.ts               # Gateway bootstrap + intents + gateway monitoring
+│     │  └─ events/
+│     │     └─ voice-state-update.ts
+│     ├─ modules/
+│     │  ├─ voice-guard/
+│     │  │  ├─ voice-event.ts      # แยก JOIN/LEAVE/MOVE/STATE_CHANGE (BR-01)
+│     │  │  ├─ event-dedupe.ts     # กัน event ซ้ำจาก gateway resume
+│     │  │  ├─ pending-evaluation.ts # grace period / network reconnect tolerance
+│     │  │  ├─ moderator-action.ts # ตรวจว่า moderator เป็นผู้ย้าย/ตัดออก
+│     │  │  ├─ rule-service.ts     # ค่ากฎ + upsert + change history (BR-02)
+│     │  │  ├─ exemption-service.ts # bot/user/role ที่ยกเว้น (FR-BOT-07)
+│     │  │  ├─ leave-tracker.ts    # บันทึกและนับ sliding window
+│     │  │  ├─ permission-service.ts # Connect override ฝั่ง gateway (BR-03, AC-07)
+│     │  │  ├─ channel-resolver.ts # หา voice channel จาก cache/fetch
+│     │  │  ├─ cooldown-service.ts # lock / release + retry backoff (BR-05)
+│     │  │  ├─ manual-unlock.ts    # ปลดจาก Dashboard ผ่าน REST (AC-06)
+│     │  │  ├─ reconciliation.ts   # ปรับสถานะจริงให้ตรง DB ตอน boot (AC-05)
+│     │  │  ├─ warning-service.ts  # progressive warning ก่อนถึงเกณฑ์
+│     │  │  └─ voice-guard.ts      # rule engine orchestrator
+│     │  ├─ audit/
+│     │  │  └─ audit-service.ts    # FR-AUD-01, FR-AUD-02
+│     │  ├─ auth/
+│     │  │  ├─ oauth-service.ts    # Discord OAuth2 flow (scope: identify)
+│     │  │  ├─ session-service.ts  # session opaque id + HMAC
+│     │  │  └─ authorization-service.ts # ตรวจ Manage Guild จาก Discord ทุกครั้ง
+│     │  ├─ discord/
+│     │  │  └─ discord-rest.ts     # Discord REST client + permission calculation
+│     │  ├─ monitoring/
+│     │  │  └─ alert-service.ts    # SystemAlert + แจ้งเข้า Discord channel
+│     │  └─ settings/
+│     │     └─ guild-settings-service.ts
+│     ├─ jobs/
+│     │  ├─ index.ts               # เลือก runner ตาม REDIS_URL (DEC-06)
+│     │  ├─ sweep.ts               # ตรรกะปลด cooldown ที่ครบกำหนด
+│     │  ├─ cooldown-scheduler.ts  # in-process runner
+│     │  ├─ cooldown-queue.ts      # BullMQ runner
+│     │  └─ retention-job.ts       # ลบข้อมูลเกินอายุ (DEC-05)
+│     ├─ database/
+│     │  └─ prisma.ts              # Prisma client instance
+│     ├─ ai/                       # (ว่าง) AI Assistant แยกจาก enforcement path
+│     │  ├─ prompts/
+│     │  ├─ schemas/
+│     │  ├─ services/
+│     │  └─ safety/
+│     └─ shared/
+│        ├─ env.ts                 # env validation ด้วย zod
+│        ├─ logger.ts              # pino logger กลาง
+│        ├─ permission-bits.ts     # ตรรกะ bit ของ Connect (pure, ใช้ร่วม 2 ทาง)
+│        └─ shutdown.ts            # graceful shutdown ใช้ร่วมทั้ง 2 process
+│
+└─ frontend/
+   ├─ .gitignore
+   ├─ .env.local                   # ไม่เข้า git
+   ├─ .env.example
+   ├─ AGENTS.md                    # generated by next dev
+   ├─ CLAUDE.md
+   ├─ README.md
+   ├─ bun.lockb
+   ├─ eslint.config.mjs
+   ├─ next.config.ts
+   ├─ next-env.d.ts
+   ├─ package.json
+   ├─ postcss.config.mjs
+   ├─ tsconfig.json
+   ├─ public/                      # static assets
+   └─ src/
+      ├─ app/                      # Next.js App Router
+      │  ├─ layout.tsx
+      │  ├─ page.tsx               # เลือก server
+      │  ├─ globals.css
+      │  ├─ favicon.ico
+      │  ├─ login/page.tsx
+      │  └─ guilds/[guildId]/
+      │     ├─ layout.tsx          # nav shell
+      │     ├─ page.tsx            # ภาพรวม + stats + alert
+      │     ├─ channels/page.tsx   # ห้องและกฎ (FR-WEB-03, FR-WEB-04)
+      │     ├─ cooldowns/page.tsx  # ถูกระงับ + manual unlock (FR-WEB-05/06)
+      │     ├─ exemptions/page.tsx
+      │     ├─ audit/page.tsx      # FR-WEB-07
+      │     └─ settings/page.tsx
+      ├─ components/
+      │  └─ ui.tsx                 # Card, Button, Badge, Field ฯลฯ
+      ├─ hooks/
+      │  └─ use-api.ts             # fetch hook พร้อม credentials
+      └─ lib/
+         ├─ api.ts                 # API client
+         ├─ types.ts               # type ของ API response (แยกจาก backend)
+         └─ format.ts
+```
+
+โฟลเดอร์ที่ยังว่างมี `.gitkeep` ไว้ เพื่อล็อกโครงสร้างตาม requirements doc ตั้งแต่ต้น
+
+---
+
+## Root
+
+| ไฟล์ | หน้าที่ |
+|---|---|
+| `package.json` | รวม script สำหรับรัน backend + frontend พร้อมกัน ผ่าน `concurrently` |
+| `.gitignore` | กัน `node_modules` และ `.env` ของ root — แต่ละ subproject มี `.gitignore` ของตัวเอง |
+| `.env` / `.env.example` | สารบัญรวม env ทุก subproject — ดู [Environment Variables](#environment-variables) |
+| `PROJECT_STRUCTURE.md` | เอกสารนี้ |
+| `AGENTS.md` / `CLAUDE.md` | กฎที่ AI agent ต้องอ่านทุกครั้งก่อนแก้โปรเจกต์ |
+| `DISCORD_VOICE_GUARD_INITIAL_REQUIREMENTS(1).md` | Requirements doc ต้นฉบับ v0.3 Draft |
+
+---
+
+## Environment Variables
+
+### ไฟล์ไหนถูกอ่านจริง
+
+`.env` ที่ root เป็น **สารบัญรวม ไม่มี process ไหนอ่าน** — มีไว้ให้เห็นภาพรวมตัวแปรทั้งโปรเจกต์ในที่เดียว
+
+| ไฟล์ | ใครอ่าน | เข้า git |
+|---|---|:---:|
+| `.env` | ไม่มีใครอ่าน — สารบัญรวม มีค่าจริง | ไม่ |
+| `.env.example` | ไม่มีใครอ่าน — สารบัญรวม ค่าว่าง | ใช่ |
+| `backend/.env` | `dotenv` ใน `backend/src/shared/env.ts` | ไม่ |
+| `backend/.env.example` | ต้นแบบของ backend | ใช่ |
+| `frontend/.env.local` | Next.js (ยังไม่ได้สร้าง) | ไม่ |
+
+**เพิ่มตัวแปรใหม่ต้องแก้ 4 ที่:** `.env`, `.env.example`, `backend/.env` + `backend/.env.example`, และประกาศใน zod schema ที่ `backend/src/shared/env.ts`
+
+### ตัวแปรทั้งหมด
+
+Backend — schema จริงอยู่ที่ `backend/src/shared/env.ts`
+
+| ตัวแปร | ค่าเริ่มต้น | หน้าที่ |
+|---|---|---|
+| `NODE_ENV` | `development` | เปิด pretty log และ Prisma warn log |
+| `LOG_LEVEL` | `info` | ระดับ pino |
+| `HOST` | `0.0.0.0` | API bind address |
+| `PORT` | `3001` | API port |
+| `DATABASE_URL` | — (บังคับ) | PostgreSQL ตอน runtime |
+| `DIRECT_URL` | — (ไม่บังคับ) | ใช้เฉพาะ `prisma migrate` |
+| `DISCORD_BOT_TOKEN` | — | ไม่บังคับที่ระดับ env แต่ `src/bot.ts` ตรวจเองตอน boot |
+| `VOICE_GUARD_DEFAULT_ENABLED` | `true` | เปิดกฎเมื่อ channel ยังไม่มี `VoiceRule` |
+| `VOICE_GUARD_DEFAULT_WINDOW_SECONDS` | `600` | BR-02 |
+| `VOICE_GUARD_DEFAULT_ALLOWED_LEAVE_COUNT` | `3` | BR-02 |
+| `VOICE_GUARD_DEFAULT_COOLDOWN_SECONDS` | `600` | BR-02 |
+| `VOICE_GUARD_DEFAULT_COUNT_CHANNEL_MOVES` | `true` | DEC-01 |
+
+Phase 2 — reliability
+
+| ตัวแปร | ค่าเริ่มต้น | หน้าที่ |
+|---|---|---|
+| `REDIS_URL` | ว่าง | ใส่ค่า = ใช้ BullMQ, ปล่อยว่าง = in-process scheduler (DEC-06) |
+| `COOLDOWN_SWEEP_INTERVAL_SECONDS` | `15` | ความถี่ที่ scheduler กวาด cooldown ที่ครบกำหนด |
+| `LEAVE_GRACE_PERIOD_SECONDS` | `10` | กลับเข้าห้องเดิมภายในเวลานี้ = ไม่นับ ตั้ง `0` เพื่อตัดสินทันที |
+| `DUPLICATE_EVENT_WINDOW_MS` | `1500` | หน้าต่างกัน event ซ้ำจาก gateway resume |
+| `IGNORE_MODERATOR_MOVES` | `true` | ไม่นับเมื่อ moderator ย้าย/ตัดสมาชิกออก |
+| `LOCK_MAX_ATTEMPTS` | `3` | จำนวนครั้งที่ลองตั้ง Deny |
+| `UNLOCK_MAX_ATTEMPTS` | `5` | จำนวนครั้งที่ลองคืน permission ก่อนยอมแพ้ + alert |
+| `RETRY_BASE_DELAY_SECONDS` | `5` | ฐานของ exponential backoff |
+| `PROGRESSIVE_WARNING_ENABLED` | `true` | เตือนสมาชิกก่อนถึงเกณฑ์ |
+
+Phase 3 — Dashboard และ OAuth2
+
+| ตัวแปร | ค่าเริ่มต้น | หน้าที่ |
+|---|---|---|
+| `DISCORD_CLIENT_ID` | — | จาก Discord Developer Portal > OAuth2 |
+| `DISCORD_CLIENT_SECRET` | — | เก็บที่ backend เท่านั้น ห้ามส่งไป frontend |
+| `DISCORD_OAUTH_REDIRECT_URI` | `http://localhost:3001/api/auth/discord/callback` | ต้องลงทะเบียนค่าเดียวกันใน Discord Portal |
+| `SESSION_SECRET` | — | ยาว ≥32 ตัว ใช้เซ็น session cookie |
+| `SESSION_TTL_SECONDS` | `604800` | อายุ session (7 วัน) |
+| `DASHBOARD_ORIGIN` | `http://localhost:3000` | ใช้ทั้ง CORS allowlist และปลายทางหลัง login |
+
+Frontend
+
+| ตัวแปร | ค่าเริ่มต้น | หน้าที่ |
+|---|---|---|
+| `NEXT_PUBLIC_API_BASE_URL` | `http://localhost:3001` | Base URL ของ backend API |
+
+Root — ไม่มีตัวแปรของตัวเอง
+
+---
+
+## backend/
+
+### Entry Points
+
+Bot และ API อยู่ใน codebase เดียวกันแต่แยก process ตามข้อกำหนดหัวข้อ 7
+
+| Entry point | ไฟล์ | Port | หมายเหตุ |
+|---|---|---|---|
+| API | `src/server.ts` | 3001 | REST API สำหรับ Dashboard |
+| Bot | `src/bot.ts` | — | Long-running Gateway process ตาม NFR-01 |
+
+### โฟลเดอร์
+
+| โฟลเดอร์ | หน้าที่ | สถานะ |
+|---|---|---|
+| `src/api/` | HTTP layer — Fastify instance, routes, plugins | Phase 3 เสร็จ |
+| `src/api/plugins/` | Auth guard ที่ทุก endpoint ต้องผ่าน | |
+| `src/bot/` | Discord Gateway client + event handler + gateway monitoring | Phase 1–2 เสร็จ |
+| `src/modules/voice-guard/` | Rule engine หลัก — นับ leave, ตัดสิน, lock/unlock, reconcile | Phase 1–2 เสร็จ |
+| `src/modules/auth/` | OAuth2, session และการตรวจสิทธิ์จาก Discord | Phase 3 เสร็จ |
+| `src/modules/discord/` | Discord REST client สำหรับ API process ที่ไม่มี gateway | Phase 3 เสร็จ |
+| `src/modules/audit/` | Audit Log — เขียนแบบไม่ throw ออกไปกระทบ enforcement | ใช้งานได้ |
+| `src/modules/monitoring/` | SystemAlert + แจ้งผู้ดูแลเข้า Discord channel | Phase 2 เสร็จ |
+| `src/modules/settings/` | ตั้งค่าระดับ guild | Phase 2 เสร็จ |
+| `src/jobs/` | Background job — auto unlock, retention | in-process หรือ BullMQ |
+| `src/database/` | Prisma client + query helper | มี client แล้ว |
+| `src/ai/` | AI Assistant — **ต้องแยกจาก enforcement path** ไม่ให้กระทบการบังคับใช้กฎ | ว่าง (Phase 5) |
+| `src/shared/` | ของกลางที่ทั้ง API และ Bot ใช้ร่วมกัน | env, logger, shutdown, permission-bits |
+
+### สองทางที่แก้ Discord permission ได้
+
+Bot กับ API เป็นคนละ process จึงมีสองเส้นทางที่ต้องแก้ permission override
+
+| ทาง | ใช้เมื่อ | ไฟล์ |
+|---|---|---|
+| discord.js gateway cache | bot ระงับและปลดอัตโนมัติ | `voice-guard/permission-service.ts` |
+| Discord REST | Dashboard สั่งปลดก่อนกำหนด | `voice-guard/manual-unlock.ts` + `discord/discord-rest.ts` |
+
+ทั้งสองทางเรียก `shared/permission-bits.ts` ตัวเดียวกันในการคำนวณ bit เพื่อให้
+ความหมายของ AC-07 (คืนเป็น `INHERIT` ไม่ใช่ `ALLOW`) อยู่ที่เดียว ห้ามเขียนตรรกะ bit
+ซ้ำในที่อื่น
+
+### Data model
+
+`prisma/schema.prisma` ตามหัวข้อ 6 ของ requirements doc
+
+| Model | หน้าที่ |
+|---|---|
+| `VoiceRule` | กฎต่อ channel — window, allowed count, cooldown, enabled, version |
+| `VoiceLeaveEvent` | ประวัติการออก + `ignoredAt`/`ignoredReason` สำหรับ event ที่ไม่นับ |
+| `VoiceCooldown` | สถานะการระงับ + `originalConnectState` + retry state |
+| `AuditLog` | Lock, Unlock, Rule change, Error |
+| `GuildExemption` | รายชื่อ user/role ที่ยกเว้น |
+| `GuildSettings` | notification channel, timezone, retention, สวิตช์การเตือน |
+| `VoiceWarning` | ประวัติการเตือนก่อนถึงเกณฑ์ |
+| `SystemAlert` | ปัญหาที่ผู้ดูแลต้องรู้ — permission หาย, gateway หลุด, unlock ล้มเหลว |
+| `AdminSession` | session ของ Dashboard — **ไม่เก็บ token ของผู้ใช้** |
+| `RuleChangeHistory` | before/after ของทุกการแก้กฎ |
+
+`VoiceCooldown.activeKey` เป็น unique nullable — บังคับว่ามี cooldown `ACTIVE` ได้ครั้งละ 1 ต่อ `guildId + channelId + userId` โดยไม่ต้องใช้ partial index
+
+### Config
+
+| ไฟล์ | หมายเหตุ |
+|---|---|
+| `tsconfig.json` | ESM + `moduleResolution: NodeNext` + `verbatimModuleSyntax` |
+| `eslint.config.mjs` | flat config พร้อม type-aware rules |
+| `.env.example` | ต้นแบบของ `.env` — เพิ่ม env ใหม่ต้องเพิ่มที่นี่และที่ `src/shared/env.ts` ด้วย |
+| `prisma/schema.prisma` | แก้แล้วต้องรัน `bun run db:migrate` และ `bun run db:generate` |
+
+**ข้อควรระวัง:** โปรเจกต์เป็น ESM — import ไฟล์ภายในโปรเจกต์ต้องลงท้าย `.js` เช่น `import { env } from './shared/env.js'` แม้ไฟล์จริงจะเป็น `.ts`
+
+---
+
+## frontend/
+
+| โฟลเดอร์ | หน้าที่ |
+|---|---|
+| `src/app/` | Next.js App Router — page, layout |
+| `src/components/` | UI primitive ที่ใช้ซ้ำ |
+| `src/hooks/` | fetch hook |
+| `src/lib/` | API client, type ของ response, formatter |
+| `public/` | Static asset |
+
+requirements doc วางแผนให้มี `src/features/` และ `src/services/` เพิ่มในอนาคต — ตอนนี้ยังไม่จำเป็นเพราะแต่ละหน้าเรียก API ตรงผ่าน `lib/api.ts`
+
+**ทุกหน้าเป็น client component โดยเจตนา** เพราะ session อยู่ใน httpOnly cookie ของ browser
+ถ้า fetch จากฝั่ง server ของ Next cookie จะไม่ถูกส่งต่อไปให้ backend
+
+`AGENTS.md` ของ frontend ถูกเขียนทับโดย `next dev` อัตโนมัติ ไม่ต้องแก้เอง
+
+---
+
+## Scripts
+
+### Root — รันพร้อมกัน
+
+| Script | ทำอะไร |
+|---|---|
+| `bun run dev` | รัน api + bot + web พร้อมกัน แยกสีแยก prefix |
+| `bun run dev:api` / `dev:bot` / `dev:web` | รันแยกทีละตัว |
+| `bun run build` | build backend แล้วต่อด้วย frontend |
+| `bun run start` | รัน production build ทั้ง 3 process |
+| `bun run lint` | lint ทั้งสอง subproject |
+| `bun run typecheck` | typecheck backend |
+| `bun run install:all` | ลง dependency ของทั้งสอง subproject |
+
+### backend/
+
+| Script | ทำอะไร |
+|---|---|
+| `dev` / `dev:bot` | รัน API / Bot พร้อม watch mode ผ่าน tsx |
+| `build` | compile TypeScript ไปที่ `dist/` |
+| `start` / `start:bot` | รัน build output ด้วย node |
+| `typecheck` | `tsc --noEmit` |
+| `lint` | ESLint |
+| `db:generate` | `prisma generate` — รันอัตโนมัติผ่าน postinstall ด้วย |
+| `db:migrate` | `prisma migrate dev` — สร้าง migration ใหม่ตอน dev |
+| `db:deploy` | `prisma migrate deploy` — ใช้ตอน production |
+| `db:studio` | เปิด Prisma Studio ดูข้อมูล |
+
+### frontend/
+
+| Script | ทำอะไร |
+|---|---|
+| `dev` / `build` / `start` | Next.js ปกติ |
+| `lint` | ESLint |
+
+---
+
+## ข้อจำกัดโครงสร้างที่ห้ามละเมิด
+
+มาจากหัวข้อ 7 ของ requirements doc — ถ้าจะเปลี่ยนต้องแก้ requirements doc ก่อน
+
+- แยก `backend/` และ `frontend/` เท่านั้น
+- Bot และ API อยู่ backend เดียวกัน แต่ **แยก entry point**
+- แต่ละ subproject install dependency แยกกัน
+- **ห้าม** สร้าง `packages/contracts/`
+- **ห้าม** สร้าง `packages/ui/`
+- **ห้าม** สร้าง `infrastructure/`
+- **ห้าม** ใช้ `pnpm-workspace.yaml` หรือ workspace ใด ๆ
+- Type ของ frontend และ backend แยกกัน โดย **backend เป็นเจ้าของ API contract**
+
+---
+
+## สิ่งที่ยังไม่มี
+
+รายการนี้จะทยอยหายไปเมื่อพัฒนาเพิ่ม — เมื่อเพิ่มแล้วต้องอัปเดต Directory Tree ด้วย
+
+| ยังไม่มี | จะอยู่ที่ไหน | Phase |
+|---|---|---|
+| Slash command `/status`, `/voice-rules`, `/my-voice-history`, `/appeal` | `backend/src/bot/commands/` | 4A |
+| DM แจ้งตอน lock และ unlock (DEC-04) | `backend/src/bot/` | 4A |
+| `/voice-status`, `/voice-unlock`, Appeal review | `backend/src/bot/commands/` | 4B |
+| Scheduled rules ตามวันเวลา, Progressive cooldown | `backend/src/modules/voice-guard/` | 4B |
+| Temporary voice channel, Queue, AFK auto move | `backend/src/modules/voice-ops/` | 4C |
+| Voice session tracking + รายงาน + CSV export | `backend/src/modules/reporting/` | 4C |
+| OpenAI SDK, Explain Lock, Daily summary | `backend/src/ai/` | 5 |
+| NL query, Anomaly insight, Rule recommendation | `backend/src/ai/` | 6 |
+| Multi-server platform, Billing (**ขัดกับหัวข้อ 2.2**) | — | 7 |
+| OpenAPI spec เพื่อ generate type ให้ frontend | `backend/src/api/` | — |
+| Test setup | ทั้งสอง subproject | — |
+
+---
+
+## ประวัติการเปลี่ยนแปลง
+
+| วันที่ | การเปลี่ยนแปลง |
+|---|---|
+| 2026-08-11 | Phase 1 — เพิ่ม `backend/prisma/`, `src/modules/voice-guard/`, `src/modules/audit/`, `src/bot/events/`, `src/jobs/cooldown-scheduler.ts`, `src/database/prisma.ts` และ script `db:*` |
+| 2026-08-11 | เพิ่ม `.env` / `.env.example` ที่ root เป็นสารบัญรวม env, เพิ่มหัวข้อ Environment Variables และกฎซิงก์ env |
+| 2026-08-11 | Phase 2 — เพิ่ม `event-dedupe.ts`, `pending-evaluation.ts`, `moderator-action.ts`, `warning-service.ts`, `reconciliation.ts`, `modules/monitoring/`, `modules/settings/`, `jobs/{index,sweep,cooldown-queue,retention-job}.ts` และ model `GuildSettings`, `VoiceWarning`, `SystemAlert` |
+| 2026-08-11 | Phase 3 — เพิ่ม `modules/auth/`, `modules/discord/`, `api/{plugins,lib}/`, route ทั้ง 7 ไฟล์, `shared/permission-bits.ts`, `voice-guard/manual-unlock.ts`, model `AdminSession`, `RuleChangeHistory` และ Dashboard UI ทั้งหมดใน `frontend/src/` |
+

@@ -1,0 +1,67 @@
+import { prisma } from '../database/prisma.js';
+import {
+  DEFAULT_RETENTION_DAYS,
+  listRetentionPolicies,
+} from '../modules/settings/guild-settings-service.js';
+import { logger } from '../shared/logger.js';
+
+const log = logger.child({ component: 'retention' });
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** alert ที่ปิดแล้วเก็บไว้เท่านี้ก็พอสำหรับย้อนดูปัญหา */
+const RESOLVED_ALERT_RETENTION_DAYS = 30;
+
+export type RetentionReport = {
+  leaveEventsDeleted: number;
+  alertsDeleted: number;
+  sessionsDeleted: number;
+};
+
+/**
+ * DEC-05 — ลบ VoiceLeaveEvent ที่เกินอายุเก็บรักษา
+ *
+ * ค่าเริ่มต้น 60 วัน อยู่ในช่วง 30–90 วันที่ doc แนะนำ และผู้ดูแลตั้งค่าต่อ guild ได้
+ * งานนี้ปลอดภัยต่อการรันซ้ำ เพราะเป็นการลบตามเงื่อนไขเวลาเท่านั้น
+ */
+export async function runRetention(now = new Date()): Promise<RetentionReport> {
+  const policies = await listRetentionPolicies();
+  const customGuildIds = policies.map((policy) => policy.guildId);
+
+  let leaveEventsDeleted = 0;
+
+  for (const policy of policies) {
+    const cutoff = new Date(now.getTime() - policy.leaveEventRetentionDays * DAY_MS);
+    const result = await prisma.voiceLeaveEvent.deleteMany({
+      where: { guildId: policy.guildId, leftAt: { lt: cutoff } },
+    });
+    leaveEventsDeleted += result.count;
+  }
+
+  // guild ที่ยังไม่เคยตั้งค่าเอง ใช้ค่าเริ่มต้นของระบบ
+  const defaultCutoff = new Date(now.getTime() - DEFAULT_RETENTION_DAYS * DAY_MS);
+  const defaultResult = await prisma.voiceLeaveEvent.deleteMany({
+    where: {
+      leftAt: { lt: defaultCutoff },
+      ...(customGuildIds.length > 0 ? { guildId: { notIn: customGuildIds } } : {}),
+    },
+  });
+  leaveEventsDeleted += defaultResult.count;
+
+  const alertCutoff = new Date(now.getTime() - RESOLVED_ALERT_RETENTION_DAYS * DAY_MS);
+  const alerts = await prisma.systemAlert.deleteMany({
+    where: { resolvedAt: { not: null, lt: alertCutoff } },
+  });
+
+  const sessions = await prisma.adminSession.deleteMany({
+    where: { expiresAt: { lt: now } },
+  });
+
+  const report: RetentionReport = {
+    leaveEventsDeleted,
+    alertsDeleted: alerts.count,
+    sessionsDeleted: sessions.count,
+  };
+
+  log.info(report, 'retention run complete');
+  return report;
+}

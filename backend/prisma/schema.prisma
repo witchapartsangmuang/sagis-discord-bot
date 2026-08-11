@@ -1,0 +1,261 @@
+// Data model ตามหัวข้อ 6 ของ DISCORD_VOICE_GUARD_INITIAL_REQUIREMENTS(1).md
+// ใช้ Foreign Key ปกติ (หัวข้อ 8) — ยังไม่จำเป็นต้องใช้ relationMode = "prisma"
+// เพราะทุกตารางอ้างอิงกันด้วย Discord snowflake ไม่ใช่ FK ภายใน
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum ConnectState {
+  ALLOW
+  DENY
+  INHERIT
+}
+
+enum CooldownStatus {
+  ACTIVE
+  EXPIRED
+  MANUALLY_RELEASED
+  FAILED
+}
+
+enum AuditResult {
+  SUCCESS
+  FAILED
+}
+
+enum ExemptionKind {
+  USER
+  ROLE
+}
+
+/// เหตุผลที่ leave event ถูกตัดออกจากการนับ (Phase 2)
+enum LeaveIgnoreReason {
+  DUPLICATE_EVENT
+  GRACE_PERIOD_REJOIN
+  MODERATOR_MOVE
+  MODERATOR_DISCONNECT
+}
+
+enum WarningDelivery {
+  DIRECT_MESSAGE
+  NOTIFICATION_CHANNEL
+  NOT_DELIVERED
+}
+
+enum AlertSeverity {
+  INFO
+  WARNING
+  CRITICAL
+}
+
+// ────────────────────────────────────────────────────────────
+// Core Voice Guard (Phase 1)
+// ────────────────────────────────────────────────────────────
+
+/// กฎต่อ Voice Channel — ถ้าไม่มีแถวนี้ ระบบใช้ค่า default จาก env (BR-02)
+model VoiceRule {
+  id                String   @id @default(cuid())
+  guildId           String
+  channelId         String
+  windowSeconds     Int      @default(600)
+  allowedLeaveCount Int      @default(3)
+  cooldownSeconds   Int      @default(600)
+  countChannelMoves Boolean  @default(true)
+  enabled           Boolean  @default(true)
+  /// เพิ่มทุกครั้งที่กฎถูกแก้ ใช้อ้างอิงใน Explain Lock (AC-AI-02)
+  version           Int      @default(1)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@unique([guildId, channelId])
+  @@index([guildId])
+}
+
+/// ประวัติการออกจากห้อง — ใช้เป็นหลักฐานนับ sliding window (BR-01)
+model VoiceLeaveEvent {
+  id        String   @id @default(cuid())
+  guildId   String
+  channelId String
+  userId    String
+  /// true เมื่อเหตุการณ์นี้มาจากการย้ายห้อง ไม่ใช่การออกจาก voice ทั้งหมด
+  wasMove   Boolean  @default(false)
+  leftAt    DateTime @default(now())
+
+  /// Phase 2 — event ที่ถูกตัดออกจากการนับ เก็บไว้เป็นหลักฐานแต่ไม่ลงโทษ
+  ignoredAt     DateTime?
+  ignoredReason LeaveIgnoreReason?
+
+  /// Composite index ตามข้อกำหนดหัวข้อ 8
+  @@index([guildId, channelId, userId, leftAt])
+  @@index([leftAt])
+}
+
+/// สถานะการระงับสิทธิ์ Connect (BR-03, BR-05)
+model VoiceCooldown {
+  id                   String         @id @default(cuid())
+  guildId              String
+  channelId            String
+  userId               String
+  lockedAt             DateTime       @default(now())
+  expiresAt            DateTime
+  status               CooldownStatus @default(ACTIVE)
+  /// สถานะ Connect ก่อนถูกระงับ ใช้คืนค่าตอน unlock (AC-07)
+  originalConnectState ConnectState
+  releasedAt           DateTime?
+  /// userId ของผู้ดูแลที่สั่งปลดเอง — null เมื่อปลดอัตโนมัติ
+  releasedBy           String?
+  /// เหตุผลที่ผู้ดูแลกรอกตอน manual unlock (Phase 3 item 7)
+  releaseReason        String?
+  failureReason        String?
+  /// จำนวน leave event ที่ทำให้เข้าเงื่อนไข เก็บไว้อธิบายย้อนหลัง
+  triggerLeaveCount    Int
+  /// version ของ VoiceRule ตอนที่ตัดสิน — AC-AI-02 ต้องอ้างอิงได้
+  ruleVersion          Int            @default(1)
+  /// ระดับ cooldown สำหรับ progressive cooldown (Phase 4B)
+  escalationLevel      Int            @default(1)
+
+  /// Phase 2 — retry แบบจำกัดจำนวน (FR-CD-06, DEC-07)
+  unlockAttempts Int       @default(0)
+  nextRetryAt    DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  /// "guildId:channelId:userId" ขณะ ACTIVE และ null เมื่อปิดแล้ว
+  /// Postgres ถือว่า NULL ไม่ชนกัน จึงบังคับได้ว่ามี ACTIVE ได้ครั้งละ 1 ต่อ 1 ชุดข้อมูล
+  activeKey String? @unique
+
+  @@index([status, expiresAt])
+  @@index([status, nextRetryAt])
+  @@index([guildId, channelId, userId, lockedAt])
+  @@index([guildId, status])
+}
+
+/// FR-AUD-01, FR-AUD-02
+model AuditLog {
+  id           String      @id @default(cuid())
+  guildId      String
+  channelId    String?
+  targetUserId String?
+  actorUserId  String?
+  action       String
+  result       AuditResult
+  detail       String?
+  createdAt    DateTime    @default(now())
+
+  @@index([guildId, createdAt])
+  @@index([guildId, targetUserId, createdAt])
+  @@index([guildId, action, createdAt])
+}
+
+/// รายชื่อยกเว้น (FR-BOT-07, DEC-03) — Bot ถูกยกเว้นเสมอโดยไม่ต้องมีแถวนี้
+model GuildExemption {
+  id        String        @id @default(cuid())
+  guildId   String
+  kind      ExemptionKind
+  /// userId หรือ roleId ตาม kind
+  targetId  String
+  note      String?
+  createdBy String?
+  createdAt DateTime      @default(now())
+
+  @@unique([guildId, kind, targetId])
+  @@index([guildId])
+}
+
+// ────────────────────────────────────────────────────────────
+// Phase 2 — Reliability, Recovery และความยุติธรรม
+// ────────────────────────────────────────────────────────────
+
+/// ตั้งค่าระดับ Server — notification channel, retention, timezone
+model GuildSettings {
+  guildId                 String   @id
+  /// channel ที่ใช้แจ้งเตือนผู้ดูแลเมื่อ bot ขาด permission หรือ unlock ล้มเหลว
+  notificationChannelId   String?
+  timezone                String   @default("Asia/Bangkok")
+  warningEnabled          Boolean  @default(true)
+  dmNotificationsEnabled  Boolean  @default(true)
+  /// DEC-05 — อายุของ VoiceLeaveEvent ก่อนถูกลบ
+  leaveEventRetentionDays Int      @default(60)
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+}
+
+/// Progressive warning ก่อนถึงเกณฑ์ระงับ (Phase 2 item 8)
+model VoiceWarning {
+  id           String          @id @default(cuid())
+  guildId      String
+  channelId    String
+  userId       String
+  /// จำนวนครั้งที่ออกตอนถูกเตือน
+  leaveCount   Int
+  /// allowedLeaveCount ของกฎตอนนั้น
+  threshold    Int
+  delivery     WarningDelivery
+  createdAt    DateTime        @default(now())
+
+  @@index([guildId, channelId, userId, createdAt])
+}
+
+/// Monitoring — bot ขาด permission, gateway หลุด, unlock ล้มเหลว (Phase 2 item 9)
+model SystemAlert {
+  id         String        @id @default(cuid())
+  guildId    String?
+  channelId  String?
+  /// เช่น MISSING_PERMISSION, GATEWAY_DISCONNECTED, UNLOCK_EXHAUSTED
+  kind       String
+  severity   AlertSeverity
+  message    String
+  detail     String?
+  resolvedAt DateTime?
+  createdAt  DateTime      @default(now())
+
+  @@index([resolvedAt, createdAt])
+  @@index([guildId, kind, createdAt])
+}
+
+// ────────────────────────────────────────────────────────────
+// Phase 3 — Backend API และ Admin Dashboard
+// ────────────────────────────────────────────────────────────
+
+/// Session ของผู้ดูแลที่ login ผ่าน Discord OAuth2
+///
+/// ตั้งใจ **ไม่เก็บ Discord access/refresh token** — OAuth ใช้ยืนยันตัวตนเท่านั้น
+/// ส่วนการตรวจสิทธิ์ Manage Guild ใช้ bot token ถามสถานะสมาชิกสด ๆ ทุกครั้ง
+/// จึงตอบ FR-AUTH-01 ได้โดยไม่ต้องเก็บ credential ของผู้ใช้ไว้ในระบบ
+model AdminSession {
+  id            String   @id
+  discordUserId String
+  username      String
+  globalName    String?
+  avatarHash    String?
+  createdAt     DateTime @default(now())
+  lastSeenAt    DateTime @default(now())
+  expiresAt     DateTime
+  revokedAt     DateTime?
+
+  @@index([discordUserId])
+  @@index([expiresAt])
+}
+
+/// Rule Change History (Phase 3 item 9)
+model RuleChangeHistory {
+  id          String   @id @default(cuid())
+  guildId     String
+  channelId   String
+  actorUserId String
+  /// snapshot ก่อนแก้ — null เมื่อเป็นการสร้างกฎครั้งแรก
+  before      Json?
+  after       Json
+  createdAt   DateTime @default(now())
+
+  @@index([guildId, createdAt])
+  @@index([guildId, channelId, createdAt])
+}

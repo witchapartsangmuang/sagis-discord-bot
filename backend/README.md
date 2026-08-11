@@ -1,0 +1,166 @@
+# Backend — SAGIS-DISCORD-BOT
+
+Node.js + TypeScript backend สำหรับ SAGIS-DISCORD-BOT ประกอบด้วย **สอง entry point แยกกัน** แต่ใช้ codebase เดียวกัน ตามข้อกำหนดในหัวข้อ 7 ของ requirements doc
+
+| Entry point | ไฟล์ | หน้าที่ |
+|---|---|---|
+| API | `src/server.ts` | REST API สำหรับ Dashboard |
+| Bot | `src/bot.ts` | Long-running Discord Gateway process (NFR-01) |
+
+## เริ่มต้นใช้งาน
+
+```bash
+bun i                  # postinstall รัน prisma generate ให้อัตโนมัติ
+cp .env.example .env   # แล้วเติม DATABASE_URL, DIRECT_URL, DISCORD_BOT_TOKEN
+bun run db:migrate     # สร้างตารางบน PostgreSQL
+
+bun run dev       # API ที่ http://localhost:3001
+bun run dev:bot   # Bot process (คนละ terminal)
+```
+
+ตรวจว่า API ขึ้นแล้ว:
+
+```bash
+curl http://localhost:3001/health
+```
+
+## Scripts
+
+| Script | ทำอะไร |
+|---|---|
+| `dev` | รัน API พร้อม watch mode |
+| `dev:bot` | รัน Bot พร้อม watch mode |
+| `build` | Compile TypeScript ไปที่ `dist/` |
+| `start` / `start:bot` | รัน build output |
+| `typecheck` | ตรวจ type อย่างเดียว ไม่ emit |
+| `lint` | ESLint (type-aware) |
+| `db:generate` | `prisma generate` |
+| `db:migrate` | `prisma migrate dev` — สร้าง migration ใหม่ |
+| `db:deploy` | `prisma migrate deploy` — ใช้ตอน production |
+| `db:studio` | เปิด Prisma Studio |
+
+## โครงสร้าง
+
+ดูโครงสร้างเต็มและกฎการดูแลที่ `../PROJECT_STRUCTURE.md`
+
+## สถานะปัจจุบัน — Phase 1–3 เสร็จ
+
+**Phase 1 — Core Voice Guard**
+
+- แยกเหตุการณ์ JOIN / LEAVE / MOVE / STATE_CHANGE — mute/unmute ไม่ถูกนับ (BR-01)
+- นับ leave แบบ sliding window แยกตาม `guildId + channelId + userId`
+- ยกเว้น bot, exempt user และ exempt role (FR-BOT-07)
+- Rule engine แบบ deterministic ตามสูตร `recentLeaveCount > allowedLeaveCount` (BR-02)
+- เก็บสถานะ Connect เดิมเป็น `ALLOW` / `DENY` / `INHERIT` ก่อน lock (AC-07)
+- ตั้ง `Connect = Deny` เมื่อเกินเกณฑ์ ไม่ใช้ kick หรือ disconnect (BR-03, FR-BOT-06)
+- ปลดอัตโนมัติและคืน permission เดิมเมื่อครบ cooldown (AC-04)
+- Audit Log ของ lock, unlock และ error (FR-AUD-01)
+
+**Phase 2 — Reliability และความยุติธรรม**
+
+- กัน duplicate event จาก gateway resume ด้วย transition tuple + sessionId
+- Grace period — กลับเข้าห้องเดิมทันเวลาถือว่าเน็ตหลุด ไม่นับเป็นการออก
+- ไม่นับเมื่อ moderator ย้ายหรือตัดสมาชิกออก (อ่านจาก Discord audit log)
+- Retry แบบ exponential backoff ทั้ง lock และ unlock พร้อมเพดานจำนวนครั้ง
+- Reconciliation ตอน boot — ปิดแถวที่ channel หาย, ปลดที่หมดอายุ, ตั้ง Deny กลับที่ override หายไป
+- Progressive warning ก่อนถึงเกณฑ์ 1 ครั้ง (DM หรือ notification channel)
+- SystemAlert เมื่อ bot ขาด permission, gateway หลุด, unlock ล้มเหลว
+- BullMQ เมื่อตั้ง `REDIS_URL` และ fallback เป็น in-process scheduler เมื่อไม่ตั้ง (DEC-06)
+- Retention job ลบ leave event เกินอายุ (DEC-05)
+
+**Phase 3 — API และ Dashboard**
+
+- Discord OAuth2 login (scope `identify` เท่านั้น) + session แบบ opaque id
+- ตรวจสิทธิ์ Manage Guild จาก Discord ด้วย bot token ทุก request (FR-AUTH-01/02)
+- Rule CRUD พร้อม version และ Rule Change History
+- Exempt user/role management
+- Active cooldown list + evidence + manual unlock พร้อมเหตุผลบังคับกรอก (AC-06)
+- Audit log พร้อมตัวกรองและ cursor pagination
+- Stats, alert list และ configuration export
+
+ยังไม่มี: slash command, DM ตอน lock/unlock, temporary channel, queue, AI (Phase 4–6)
+
+## API Endpoints
+
+| Method | Path | หน้าที่ |
+|---|---|---|
+| `GET` | `/health`, `/ready` | liveness / readiness (readiness เช็ค DB) |
+| `GET` | `/api/auth/discord/login` | redirect ไป Discord |
+| `GET` | `/api/auth/discord/callback` | **Redirect URI ที่ต้องลงทะเบียนใน Discord Portal** |
+| `POST` | `/api/auth/logout` | เพิกถอน session |
+| `GET` | `/api/auth/me` | ข้อมูลผู้ใช้ที่ login |
+| `GET` | `/api/guilds` | server ที่ผู้ใช้จัดการได้และ bot อยู่ |
+| `GET` | `/api/guilds/:guildId/channels` | voice channel + กฎ + permission health |
+| `GET` | `/api/guilds/:guildId/roles` | role list สำหรับเลือก exemption |
+| `GET`/`PATCH` | `/api/guilds/:guildId/settings` | ตั้งค่าระดับ server |
+| `GET` | `/api/guilds/:guildId/rules` | กฎทั้งหมด |
+| `PUT` | `/api/guilds/:guildId/rules/:channelId` | แก้กฎ (bump version + history) |
+| `GET` | `/api/guilds/:guildId/rules/history` | Rule Change History |
+| `GET`/`POST` | `/api/guilds/:guildId/exemptions` | รายการยกเว้น |
+| `DELETE` | `/api/guilds/:guildId/exemptions/:id` | ลบรายการยกเว้น |
+| `GET` | `/api/guilds/:guildId/cooldowns` | รายการตามสถานะ + เวลาคงเหลือ |
+| `GET` | `/api/guilds/:guildId/cooldowns/:id/evidence` | leave event ที่ใช้ตัดสิน |
+| `POST` | `/api/guilds/:guildId/cooldowns/:id/release` | manual unlock (ต้องมีเหตุผล) |
+| `GET` | `/api/guilds/:guildId/audit` | audit log + ตัวกรอง |
+| `GET` | `/api/guilds/:guildId/audit/actions` | action ที่มีจริง สำหรับ dropdown |
+| `GET` | `/api/guilds/:guildId/stats` | ตัวเลขสรุป |
+| `GET` | `/api/guilds/:guildId/alerts` | SystemAlert |
+| `GET` | `/api/guilds/:guildId/export` | ส่งออกการตั้งค่าเป็น JSON |
+
+## ทดสอบตาม Acceptance Criteria
+
+ตั้งค่าใน `.env` ให้ทดสอบเร็วขึ้นก่อน แล้วรีสตาร์ต bot:
+
+```bash
+VOICE_GUARD_DEFAULT_WINDOW_SECONDS=120
+VOICE_GUARD_DEFAULT_COOLDOWN_SECONDS=60
+COOLDOWN_SWEEP_INTERVAL_SECONDS=5
+```
+
+| AC | วิธีทดสอบ | ผลที่ต้องได้ |
+|---|---|---|
+| AC-01 | เข้า–ออกห้องเดิม 4 ครั้งใน window | ครั้งที่ 4 เกิด override `Connect = Deny` และกดเข้าไม่ได้เลย |
+| AC-02 | ออก 3 ครั้ง | ไม่มี override เกิดขึ้น |
+| AC-03 | ออกห้อง A 2 ครั้ง ห้อง B 2 ครั้ง | ไม่ถูก lock เพราะนับแยกห้อง |
+| AC-04 | รอครบ cooldown | override ถูกคืนค่าเดิมและเข้าได้ |
+| AC-05 | Ctrl+C ระหว่างถูก lock แล้วรัน `bun run dev:bot` ใหม่ | ปลดให้เมื่อครบกำหนด |
+| AC-07 | ก่อน lock ไม่มี override เลย (INHERIT) | หลัง unlock ต้องไม่มี override ค้าง ไม่ใช่กลายเป็น Allow |
+
+ดูสถานะจริงใน DB ด้วย `bun run db:studio` ที่ตาราง `VoiceLeaveEvent`, `VoiceCooldown`, `AuditLog`
+
+## ตั้งค่า Discord Developer Portal
+
+**Bot tab**
+
+- คัดลอก token ใส่ `DISCORD_BOT_TOKEN`
+- ไม่ต้องเปิด privileged intent ใด ๆ
+
+**OAuth2 tab** — สำหรับ Dashboard login
+
+- คัดลอก Client ID / Client Secret ใส่ `DISCORD_CLIENT_ID` / `DISCORD_CLIENT_SECRET`
+- เพิ่ม Redirect ให้ตรงกับ `DISCORD_OAUTH_REDIRECT_URI` แบบตัวอักษรต่อตัวอักษร:
+
+```text
+http://localhost:3001/api/auth/discord/callback
+```
+
+Redirect ชี้มาที่ **backend** ไม่ใช่ frontend เพราะ backend เป็นที่เดียวที่ถือ client secret
+ตอน deploy จริงต้องเพิ่ม redirect ของ production เข้าไปอีกรายการ
+
+## Permission ที่ Bot ต้องมี
+
+ตามหัวข้อ 9 ของ requirements doc:
+
+- `View Channel`
+- `Manage Roles` — จำเป็นสำหรับแก้ Channel Permission Override
+- `View Audit Log` — ไม่บังคับ แต่ถ้าไม่มีจะแยกไม่ได้ว่า moderator เป็นผู้ย้ายสมาชิก
+- Gateway Intent: `Guilds`, `Guild Voice States` (ไม่ต้องใช้ privileged intent)
+
+ระบบเช็ค permission ก่อน lock ทุกครั้ง ถ้าขาดจะบันทึก `PERMISSION_CHECK_FAILED` ลง Audit Log แทนการล้มเงียบ
+
+**ข้อจำกัดที่แก้ไม่ได้:** สมาชิกที่มีสิทธิ์ Discord `Administrator` ข้าม Channel Permission Override ได้เสมอ (BR-04) จึงไม่สามารถถูกบล็อกด้วยวิธีนี้
+
+## หมายเหตุ
+
+- โปรเจกต์เป็น **ESM** (`"type": "module"`) + `moduleResolution: NodeNext` — import ไฟล์ในโปรเจกต์ต้องลงท้าย `.js` เช่น `import { env } from './shared/env.js'` แม้ไฟล์จริงจะเป็น `.ts`
+- `verbatimModuleSyntax` เปิดอยู่ — import ที่เป็น type ล้วนต้องใช้ `import type`

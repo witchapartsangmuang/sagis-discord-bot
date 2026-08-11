@@ -1,0 +1,12 @@
+# root-level dependencies (concurrently)
+# แต่ละ subproject มี .gitignore ของตัวเอง
+/node_modules
+
+# env files — .env ที่ root รวมตัวแปรของทุก subproject จึงมี secret อยู่จริง
+.env
+.env.*
+!.env.example
+
+# misc
+.DS_Store
+*.log
