@@ -1,5 +1,7 @@
 import { prisma } from '../../database/prisma.js';
 import { env } from '../../shared/env.js';
+import { localDayAndMinute } from '../../shared/time.js';
+import { pickActiveSchedule, type ScheduleOverride } from './schedule-service.js';
 
 export type RuleValues = {
   windowSeconds: number;
@@ -9,52 +11,95 @@ export type RuleValues = {
   enabled: boolean;
 };
 
-export type ResolvedRule = RuleValues & {
-  /** `database` = มีแถว VoiceRule, `default` = ใช้ค่า default จาก env */
-  source: 'database' | 'default';
-  guildId: string;
-  channelId: string;
-  /** version ของกฎที่ใช้ตัดสิน — เก็บลง cooldown เพื่ออธิบายย้อนหลัง (AC-AI-02) */
-  version: number;
+export type ProgressiveValues = {
+  progressiveEnabled: boolean;
+  progressiveSteps: number[];
+  escalationResetSeconds: number;
 };
 
-export function defaultRuleValues(): RuleValues {
+export type ResolvedRule = RuleValues &
+  ProgressiveValues & {
+    /** `database` = มีแถว VoiceRule, `default` = ใช้ค่า default จาก env */
+    source: 'database' | 'default';
+    guildId: string;
+    channelId: string;
+    /** version ของกฎที่ใช้ตัดสิน — เก็บลง cooldown เพื่ออธิบายย้อนหลัง (AC-AI-02) */
+    version: number;
+    /** ช่วงเวลาที่ทับค่าอยู่ตอนนี้ — null เมื่อใช้ค่าปกติ (Phase 4B item 4) */
+    appliedSchedule: { id: string; note: string | null } | null;
+  };
+
+export function defaultRuleValues(): RuleValues & ProgressiveValues {
   return {
     windowSeconds: env.VOICE_GUARD_DEFAULT_WINDOW_SECONDS,
     allowedLeaveCount: env.VOICE_GUARD_DEFAULT_ALLOWED_LEAVE_COUNT,
     cooldownSeconds: env.VOICE_GUARD_DEFAULT_COOLDOWN_SECONDS,
     countChannelMoves: env.VOICE_GUARD_DEFAULT_COUNT_CHANNEL_MOVES,
     enabled: env.VOICE_GUARD_DEFAULT_ENABLED,
+    progressiveEnabled: env.VOICE_GUARD_PROGRESSIVE_ENABLED,
+    progressiveSteps: env.VOICE_GUARD_PROGRESSIVE_STEPS,
+    escalationResetSeconds: env.VOICE_GUARD_ESCALATION_RESET_SECONDS,
   };
 }
 
 /**
- * BR-02 — ค่ากฎของ channel
+ * BR-02 + Phase 4B item 4 — ค่ากฎที่มีผลจริงตอนนี้
  *
- * fallback ไปที่ค่า default จาก env เมื่อ channel ยังไม่มีแถวใน DB
- * ทำให้ bot บังคับใช้กฎได้ทันทีก่อนที่ผู้ดูแลจะเข้ามาตั้งค่าใน Dashboard
- * `version` ของ default คือ 0 เพื่อแยกจากกฎที่ถูกตั้งไว้จริง
+ * ลำดับการทับค่า: env default → VoiceRule ของ channel → ScheduledRule ที่ตรงเวลา
+ *
+ * ดึงทั้ง 3 แหล่งขนานกันเพราะการหา schedule ที่ตรงต้องใช้ timezone จาก settings
+ * ซึ่งอ่านทีหลังไม่ได้ถ้าไม่อยากเสีย round-trip เพิ่ม — จึงโหลด schedule ทั้งหมด
+ * ของ channel มาก่อนแล้วกรองใน memory (ปกติมีไม่กี่แถวต่อห้อง)
  */
-export async function resolveRule(guildId: string, channelId: string): Promise<ResolvedRule> {
-  const rule = await prisma.voiceRule.findUnique({
-    where: { guildId_channelId: { guildId, channelId } },
-  });
+export async function resolveRule(
+  guildId: string,
+  channelId: string,
+  now = new Date(),
+): Promise<ResolvedRule> {
+  const [rule, settings, schedules] = await Promise.all([
+    prisma.voiceRule.findUnique({ where: { guildId_channelId: { guildId, channelId } } }),
+    prisma.guildSettings.findUnique({ where: { guildId }, select: { timezone: true } }),
+    prisma.scheduledRule.findMany({ where: { guildId, channelId, enabled: true } }),
+  ]);
 
-  if (rule) {
-    return {
-      source: 'database',
-      guildId,
-      channelId,
-      version: rule.version,
-      windowSeconds: rule.windowSeconds,
-      allowedLeaveCount: rule.allowedLeaveCount,
-      cooldownSeconds: rule.cooldownSeconds,
-      countChannelMoves: rule.countChannelMoves,
-      enabled: rule.enabled,
-    };
-  }
+  const base: ResolvedRule = rule
+    ? {
+        source: 'database',
+        guildId,
+        channelId,
+        version: rule.version,
+        windowSeconds: rule.windowSeconds,
+        allowedLeaveCount: rule.allowedLeaveCount,
+        cooldownSeconds: rule.cooldownSeconds,
+        countChannelMoves: rule.countChannelMoves,
+        enabled: rule.enabled,
+        progressiveEnabled: rule.progressiveEnabled,
+        progressiveSteps: rule.progressiveSteps,
+        escalationResetSeconds: rule.escalationResetSeconds,
+        appliedSchedule: null,
+      }
+    : {
+        source: 'default',
+        guildId,
+        channelId,
+        version: 0,
+        appliedSchedule: null,
+        ...defaultRuleValues(),
+      };
 
-  return { source: 'default', guildId, channelId, version: 0, ...defaultRuleValues() };
+  if (schedules.length === 0) return base;
+
+  const timezone = settings?.timezone ?? 'Asia/Bangkok';
+  const active = pickActiveSchedule(schedules as ScheduleOverride[], localDayAndMinute(now, timezone));
+  if (!active) return base;
+
+  return {
+    ...base,
+    windowSeconds: active.windowSeconds ?? base.windowSeconds,
+    allowedLeaveCount: active.allowedLeaveCount ?? base.allowedLeaveCount,
+    cooldownSeconds: active.cooldownSeconds ?? base.cooldownSeconds,
+    appliedSchedule: { id: active.id, note: active.note },
+  };
 }
 
 export async function listRules(guildId: string) {
@@ -71,24 +116,27 @@ export async function upsertRule(input: {
   guildId: string;
   channelId: string;
   actorUserId: string;
-  values: Partial<RuleValues>;
+  values: Partial<RuleValues & ProgressiveValues>;
 }) {
   const existing = await prisma.voiceRule.findUnique({
     where: { guildId_channelId: { guildId: input.guildId, channelId: input.channelId } },
   });
 
-  const before = existing
-    ? {
-        windowSeconds: existing.windowSeconds,
-        allowedLeaveCount: existing.allowedLeaveCount,
-        cooldownSeconds: existing.cooldownSeconds,
-        countChannelMoves: existing.countChannelMoves,
-        enabled: existing.enabled,
-        version: existing.version,
-      }
-    : null;
+  const snapshot = (row: NonNullable<typeof existing>) => ({
+    windowSeconds: row.windowSeconds,
+    allowedLeaveCount: row.allowedLeaveCount,
+    cooldownSeconds: row.cooldownSeconds,
+    countChannelMoves: row.countChannelMoves,
+    enabled: row.enabled,
+    progressiveEnabled: row.progressiveEnabled,
+    progressiveSteps: row.progressiveSteps,
+    escalationResetSeconds: row.escalationResetSeconds,
+    version: row.version,
+  });
 
-  const merged: RuleValues = {
+  const before = existing ? snapshot(existing) : null;
+
+  const merged = {
     ...(existing
       ? {
           windowSeconds: existing.windowSeconds,
@@ -96,6 +144,9 @@ export async function upsertRule(input: {
           cooldownSeconds: existing.cooldownSeconds,
           countChannelMoves: existing.countChannelMoves,
           enabled: existing.enabled,
+          progressiveEnabled: existing.progressiveEnabled,
+          progressiveSteps: existing.progressiveSteps,
+          escalationResetSeconds: existing.escalationResetSeconds,
         }
       : defaultRuleValues()),
     ...input.values,
@@ -113,14 +164,7 @@ export async function upsertRule(input: {
       channelId: input.channelId,
       actorUserId: input.actorUserId,
       before: before ?? undefined,
-      after: {
-        windowSeconds: saved.windowSeconds,
-        allowedLeaveCount: saved.allowedLeaveCount,
-        cooldownSeconds: saved.cooldownSeconds,
-        countChannelMoves: saved.countChannelMoves,
-        enabled: saved.enabled,
-        version: saved.version,
-      },
+      after: snapshot(saved),
     },
   });
 

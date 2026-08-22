@@ -5,6 +5,7 @@ import { env } from '../../shared/env.js';
 import { logger } from '../../shared/logger.js';
 import { AuditAction, recordAudit } from '../audit/audit-service.js';
 import { AlertKind, raiseAlert } from '../monitoring/alert-service.js';
+import { notifyLocked, notifyUnlocked } from '../notifications/member-notifier.js';
 import { resolveVoiceChannel } from './channel-resolver.js';
 import { checkBotCapability, denyConnect, readConnectState, restoreConnect } from './permission-service.js';
 
@@ -52,6 +53,9 @@ export type LockInput = {
   cooldownSeconds: number;
   leaveCount: number;
   ruleVersion: number;
+  /** Phase 4B — ระดับ progressive cooldown ของครั้งนี้ */
+  escalationLevel: number;
+  atCeiling: boolean;
   /** เวลาที่ออกครั้งที่ทำให้เข้าเงื่อนไข — BR-05 ให้เริ่มนับ cooldown จากจุดนี้ */
   triggeredAt: Date;
 };
@@ -131,6 +135,7 @@ export async function lockMember(input: LockInput): Promise<LockResult> {
         originalConnectState,
         triggerLeaveCount: input.leaveCount,
         ruleVersion: input.ruleVersion,
+        escalationLevel: input.escalationLevel,
         activeKey: activeKeyOf(guildId, channelId, userId),
       },
     });
@@ -208,7 +213,20 @@ export async function lockMember(input: LockInput): Promise<LockResult> {
     result: 'SUCCESS',
     detail:
       `leaveCount=${input.leaveCount} ruleVersion=${input.ruleVersion} ` +
+      `escalationLevel=${input.escalationLevel} cooldownSeconds=${input.cooldownSeconds} ` +
       `originalConnectState=${originalConnectState} expiresAt=${expiresAt.toISOString()}`,
+  });
+
+  // Phase 4A item 5 — แจ้งสมาชิกแบบ fire-and-forget ห้ามให้กระทบผลของการ lock
+  notifyLocked(client, {
+    guildId,
+    channelId,
+    userId,
+    expiresAt,
+    leaveCount: input.leaveCount,
+    cooldownSeconds: input.cooldownSeconds,
+    escalationLevel: input.escalationLevel,
+    atCeiling: input.atCeiling,
   });
 
   return { status: 'LOCKED', cooldownId, expiresAt };
@@ -304,6 +322,14 @@ export async function releaseCooldown(input: ReleaseInput): Promise<ReleaseResul
     detail:
       `คืน Connect = ${cooldown.originalConnectState}` +
       (input.reason ? ` — เหตุผล: ${input.reason}` : ''),
+  });
+
+  notifyUnlocked(input.client, {
+    guildId,
+    channelId,
+    userId,
+    mode: input.mode,
+    reason: input.reason ?? null,
   });
 
   return 'RELEASED';

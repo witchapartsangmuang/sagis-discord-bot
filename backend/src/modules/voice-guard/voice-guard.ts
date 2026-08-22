@@ -2,6 +2,7 @@ import type { Client, GuildMember } from 'discord.js';
 import { env } from '../../shared/env.js';
 import { logger } from '../../shared/logger.js';
 import { findActiveCooldown, lockMember } from './cooldown-service.js';
+import { resolveEscalation } from './escalation.js';
 import { isDuplicateEvent } from './event-dedupe.js';
 import { checkExemption } from './exemption-service.js';
 import {
@@ -211,8 +212,25 @@ async function evaluate(input: LeaveInput, rule: ResolvedRule, leftAt: Date): Pr
     return;
   }
 
+  // Phase 4B item 5 — ถูกระงับซ้ำในช่วงเวลาสั้น ๆ ได้ cooldown ที่ยาวขึ้นตามขั้น
+  const escalation = await resolveEscalation({
+    guildId,
+    channelId,
+    userId,
+    rule,
+    now: leftAt,
+  });
+
   log.info(
-    { ...scope, leaveCount, allowedLeaveCount: rule.allowedLeaveCount, ruleSource: rule.source },
+    {
+      ...scope,
+      leaveCount,
+      allowedLeaveCount: rule.allowedLeaveCount,
+      ruleSource: rule.source,
+      appliedSchedule: rule.appliedSchedule?.id ?? null,
+      escalationLevel: escalation.escalationLevel,
+      cooldownSeconds: escalation.cooldownSeconds,
+    },
     'threshold exceeded, locking member',
   );
 
@@ -221,9 +239,11 @@ async function evaluate(input: LeaveInput, rule: ResolvedRule, leftAt: Date): Pr
     guildId,
     channelId,
     userId,
-    cooldownSeconds: rule.cooldownSeconds,
+    cooldownSeconds: escalation.cooldownSeconds,
     leaveCount,
     ruleVersion: rule.version,
+    escalationLevel: escalation.escalationLevel,
+    atCeiling: escalation.atCeiling,
     triggeredAt: leftAt,
   });
 }

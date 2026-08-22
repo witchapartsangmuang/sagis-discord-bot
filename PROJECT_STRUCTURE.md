@@ -59,9 +59,11 @@ sagis-discord-bot/
 │  ├─ README.md
 │  ├─ eslint.config.mjs
 │  ├─ package.json
+│  ├─ bun.lockb
 │  ├─ tsconfig.json
 │  ├─ prisma/
-│  │  └─ schema.prisma             # data model ตามหัวข้อ 6 ของ requirements
+│  │  ├─ schema.prisma             # data model ตามหัวข้อ 6 ของ requirements
+│  │  └─ migrations/               # incremental database migrations
 │  └─ src/
 │     ├─ server.ts                 # entry point: API
 │     ├─ bot.ts                    # entry point: Discord Bot
@@ -82,7 +84,9 @@ sagis-discord-bot/
 │     ├─ bot/
 │     │  ├─ index.ts               # Gateway bootstrap + intents + gateway monitoring
 │     │  └─ events/
-│     │     └─ voice-state-update.ts
+│     │     ├─ voice-state-update.ts
+│     │     ├─ interaction-create.ts
+│     │     └─ guild-lifecycle.ts  # join/update/leave + registry sync
 │     ├─ modules/
 │     │  ├─ voice-guard/
 │     │  │  ├─ voice-event.ts      # แยก JOIN/LEAVE/MOVE/STATE_CHANGE (BR-01)
@@ -106,7 +110,8 @@ sagis-discord-bot/
 │     │  │  ├─ session-service.ts  # session opaque id + HMAC
 │     │  │  └─ authorization-service.ts # ตรวจ Manage Guild จาก Discord ทุกครั้ง
 │     │  ├─ discord/
-│     │  │  └─ discord-rest.ts     # Discord REST client + permission calculation
+│     │  │  ├─ discord-rest.ts     # Discord REST client + permission calculation
+│     │  │  └─ guild-registry-service.ts # BotGuild persistence + lifecycle sync
 │     │  ├─ monitoring/
 │     │  │  └─ alert-service.ts    # SystemAlert + แจ้งเข้า Discord channel
 │     │  └─ settings/
@@ -315,6 +320,7 @@ Bot กับ API เป็นคนละ process จึงมีสองเ�
 | `SystemAlert` | ปัญหาที่ผู้ดูแลต้องรู้ — permission หาย, gateway หลุด, unlock ล้มเหลว |
 | `AdminSession` | session ของ Dashboard — **ไม่เก็บ token ของผู้ใช้** |
 | `RuleChangeHistory` | before/after ของทุกการแก้กฎ |
+| `BotGuild` | registry ของ Server ที่ Bot ติดตั้งอยู่ พร้อมสถานะและเวลา sync |
 
 `VoiceCooldown.activeKey` เป็น unique nullable — บังคับว่ามี cooldown `ACTIVE` ได้ครั้งละ 1 ต่อ `guildId + channelId + userId` โดยไม่ต้องใช้ partial index
 
@@ -430,4 +436,4 @@ requirements doc วางแผนให้มี `src/features/` และ `sr
 | 2026-08-11 | เพิ่ม `.env` / `.env.example` ที่ root เป็นสารบัญรวม env, เพิ่มหัวข้อ Environment Variables และกฎซิงก์ env |
 | 2026-08-11 | Phase 2 — เพิ่ม `event-dedupe.ts`, `pending-evaluation.ts`, `moderator-action.ts`, `warning-service.ts`, `reconciliation.ts`, `modules/monitoring/`, `modules/settings/`, `jobs/{index,sweep,cooldown-queue,retention-job}.ts` และ model `GuildSettings`, `VoiceWarning`, `SystemAlert` |
 | 2026-08-11 | Phase 3 — เพิ่ม `modules/auth/`, `modules/discord/`, `api/{plugins,lib}/`, route ทั้ง 7 ไฟล์, `shared/permission-bits.ts`, `voice-guard/manual-unlock.ts`, model `AdminSession`, `RuleChangeHistory` และ Dashboard UI ทั้งหมดใน `frontend/src/` |
-
+| 2026-08-22 | เพิ่ม model `BotGuild`, guild lifecycle events, boot/periodic registry sync และ incremental migration สำหรับรองรับ Bot หลาย Server |

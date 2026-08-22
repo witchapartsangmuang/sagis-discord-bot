@@ -1,13 +1,12 @@
 import { PermissionFlagsBits } from 'discord.js';
 import { logger } from '../../shared/logger.js';
+import { listActiveBotGuilds } from '../discord/guild-registry-service.js';
 import {
   computeGuildPermissions,
-  getBotGuilds,
   getGuild,
   getGuildMember,
   getGuildRoles,
   hasPermission,
-  type DiscordGuildSummary,
 } from '../discord/discord-rest.js';
 
 const log = logger.child({ component: 'authorization' });
@@ -86,18 +85,18 @@ export async function canManageGuild(guildId: string, userId: string): Promise<b
  * ด้วยสิทธิ์ของผู้ใช้ในแต่ละ guild ทำให้ทั้งสองเงื่อนไขถูกตรวจจากฝั่ง server
  */
 export async function listManageableGuilds(userId: string): Promise<ManageableGuild[]> {
-  let botGuilds: DiscordGuildSummary[];
+  let botGuilds: Awaited<ReturnType<typeof listActiveBotGuilds>>;
 
   try {
-    botGuilds = await getBotGuilds();
+    botGuilds = await listActiveBotGuilds();
   } catch (error) {
-    log.error({ err: error }, 'failed to list bot guilds');
+    log.error({ err: error }, 'failed to list registered bot guilds');
     return [];
   }
 
   const results = await Promise.all(
     botGuilds.map(async (guild) => {
-      const permissions = await resolveGuildPermissions(guild.id, userId);
+      const permissions = await resolveGuildPermissions(guild.guildId, userId);
       if (permissions === null) return null;
 
       const isAdministrator = hasPermission(permissions, PermissionFlagsBits.Administrator);
@@ -105,10 +104,10 @@ export async function listManageableGuilds(userId: string): Promise<ManageableGu
       if (!canManage) return null;
 
       return {
-        id: guild.id,
+        id: guild.guildId,
         name: guild.name,
-        icon: guild.icon,
-        isOwner: guild.owner_id === userId,
+        icon: guild.iconHash,
+        isOwner: guild.ownerId === userId,
         isAdministrator,
       } satisfies ManageableGuild;
     }),

@@ -55,6 +55,37 @@ enum AlertSeverity {
   CRITICAL
 }
 
+/// Phase 4A — สถานะคำร้องขอปลดระงับ
+enum AppealStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+/// Registry ของ Server ที่ Bot ติดตั้งอยู่ — ใช้เป็นข้อมูลถาวรประกอบการ onboarding และ dashboard
+/// สถานะจริงยังต้อง reconcile กับ Discord Gateway/REST เสมอ ไม่ใช้แถวนี้แทน authorization
+enum BotGuildStatus {
+  ACTIVE
+  UNAVAILABLE
+  LEFT
+}
+
+/// รายชื่อ Discord Server ที่เคยติดตั้ง Bot
+model BotGuild {
+  guildId     String         @id
+  name        String
+  iconHash    String?
+  ownerId     String?
+  status      BotGuildStatus @default(ACTIVE)
+  installedAt DateTime       @default(now())
+  lastSeenAt  DateTime?
+  leftAt      DateTime?
+  updatedAt   DateTime       @updatedAt
+
+  @@index([status])
+  @@index([status, lastSeenAt])
+}
+
 // ────────────────────────────────────────────────────────────
 // Core Voice Guard (Phase 1)
 // ────────────────────────────────────────────────────────────
@@ -71,11 +102,50 @@ model VoiceRule {
   enabled           Boolean  @default(true)
   /// เพิ่มทุกครั้งที่กฎถูกแก้ ใช้อ้างอิงใน Explain Lock (AC-AI-02)
   version           Int      @default(1)
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
+
+  /// Phase 4B — Progressive Cooldown
+  /// เมื่อเปิด จะใช้ `progressiveSteps` แทน `cooldownSeconds` โดยไล่ตามจำนวนครั้ง
+  /// ที่ถูกระงับซ้ำในช่วง `escalationResetSeconds` และหยุดที่ step สุดท้ายเป็นเพดาน
+  progressiveEnabled       Boolean @default(false)
+  progressiveSteps         Int[]   @default([300, 600, 1800])
+  escalationResetSeconds   Int     @default(86400)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   @@unique([guildId, channelId])
   @@index([guildId])
+}
+
+/// Phase 4B item 4 — Scheduled Rules ตามวันและเวลา
+///
+/// ทับค่าของ VoiceRule เฉพาะช่วงที่ตรงเงื่อนไข เช่นคุมเข้มช่วงกลางคืน
+/// เวลาเก็บเป็นนาทีนับจากเที่ยงคืนตาม timezone ของ guild ไม่ใช่ UTC
+/// เพื่อให้ผู้ดูแลตั้งค่าตามเวลาที่ตัวเองเห็น
+model ScheduledRule {
+  id        String @id @default(cuid())
+  guildId   String
+  channelId String
+  /// 0 = อาทิตย์ ถึง 6 = เสาร์
+  dayOfWeek Int
+  /// ถ้า startMinute > endMinute ถือว่าคร่อมเที่ยงคืน
+  startMinute Int
+  endMinute   Int
+
+  /// ค่าที่ทับ — null = ใช้ค่าจาก VoiceRule
+  windowSeconds     Int?
+  allowedLeaveCount Int?
+  cooldownSeconds   Int?
+  enabled           Boolean @default(true)
+  /// เลขสูงชนะเมื่อมีหลายช่วงตรงกัน
+  priority          Int     @default(0)
+  note              String?
+
+  createdBy String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([guildId, channelId, dayOfWeek])
 }
 
 /// ประวัติการออกจากห้อง — ใช้เป็นหลักฐานนับ sliding window (BR-01)
@@ -243,6 +313,39 @@ model AdminSession {
 
   @@index([discordUserId])
   @@index([expiresAt])
+}
+
+// ────────────────────────────────────────────────────────────
+// Phase 4 — Member Experience และ Moderator Operations
+// ────────────────────────────────────────────────────────────
+
+/// Phase 4A item 4 — คำร้องขอปลดระงับจากสมาชิก
+///
+/// **การยื่นคำร้องต้องไม่ปลดล็อกอะไรเลย** ต้องมีผู้ดูแลกดอนุมัติก่อนเสมอ
+/// ตาม Gate ของ Phase 4 — จึงแยก `status` ออกจากการกระทำกับ Discord ชัดเจน
+model VoiceAppeal {
+  id         String       @id @default(cuid())
+  guildId    String
+  channelId  String
+  userId     String
+  /// cooldown ที่ถูกร้อง — เก็บไว้แม้ cooldown ปิดไปแล้วเพื่อดูประวัติ
+  cooldownId String?
+  reason     String
+  status     AppealStatus @default(PENDING)
+
+  reviewedBy String?
+  reviewNote String?
+  reviewedAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  /// กันยื่นซ้ำสำหรับ cooldown เดียวกันขณะที่ยังรอพิจารณา
+  /// ค่าเป็น "cooldownId" ตอน PENDING และ null เมื่อพิจารณาแล้ว
+  pendingKey String? @unique
+
+  @@index([guildId, status, createdAt])
+  @@index([guildId, userId, createdAt])
 }
 
 /// Rule Change History (Phase 3 item 9)

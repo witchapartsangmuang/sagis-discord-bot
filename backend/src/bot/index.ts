@@ -6,6 +6,9 @@ import { clearAllPendingEvaluations } from '../modules/voice-guard/pending-evalu
 import { reconcileCooldowns } from '../modules/voice-guard/reconciliation.js';
 import { env } from '../shared/env.js';
 import { logger } from '../shared/logger.js';
+import { registerCommands } from './commands/index.js';
+import { registerGuildLifecycleEvents, syncBotGuilds } from './events/guild-lifecycle.js';
+import { registerInteractionCreate } from './events/interaction-create.js';
 import { registerVoiceStateUpdate } from './events/voice-state-update.js';
 
 const log = logger.child({ component: 'bot' });
@@ -32,7 +35,11 @@ export async function startBot(): Promise<BotHandle> {
   });
 
   registerVoiceStateUpdate(client);
+  registerInteractionCreate(client);
   registerGatewayMonitoring(client);
+
+  // ลงทะเบียนก่อน login เพื่อไม่พลาด GuildCreate/GuildDelete ระหว่าง reconnect
+  const guildRegistry = registerGuildLifecycleEvents(client);
 
   const ready = new Promise<void>((resolve) => {
     client.once(Events.ClientReady, (readyClient) => {
@@ -47,6 +54,12 @@ export async function startBot(): Promise<BotHandle> {
   await client.login(token);
   await ready;
 
+  // เติมข้อมูล snapshot จาก Gateway หลัง ready เพื่อรองรับ restart และ event ที่หาย
+  await syncBotGuilds(client);
+
+  // Phase 4 — ลงทะเบียน slash command หลัง ready เพราะต้องใช้ client.application
+  await registerCommands(client);
+
   // Phase 2 item 3 / AC-05 — ปรับสถานะจริงให้ตรงกับ DB ก่อนเริ่มรับงานปกติ
   await reconcileCooldowns(client);
 
@@ -54,6 +67,7 @@ export async function startBot(): Promise<BotHandle> {
 
   return {
     stop: async () => {
+      guildRegistry.stop();
       clearAllPendingEvaluations();
       await jobs.stop();
       await client.destroy();

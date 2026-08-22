@@ -5,6 +5,7 @@ import type { FastifyInstance } from 'fastify';
 import { env, isOAuthConfigured } from '../shared/env.js';
 import { logger } from '../shared/logger.js';
 import { registerAuth } from './plugins/auth.js';
+import { appealRoutes } from './routes/appeals.js';
 import { auditRoutes } from './routes/audit.js';
 import { authRoutes } from './routes/auth.js';
 import { cooldownRoutes } from './routes/cooldowns.js';
@@ -12,6 +13,7 @@ import { exemptionRoutes } from './routes/exemptions.js';
 import { guildRoutes } from './routes/guilds.js';
 import { healthRoutes } from './routes/health.js';
 import { ruleRoutes } from './routes/rules.js';
+import { scheduleRoutes } from './routes/schedules.js';
 
 export async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify({
@@ -45,6 +47,8 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(exemptionRoutes);
   await app.register(cooldownRoutes);
   await app.register(auditRoutes);
+  await app.register(appealRoutes);
+  await app.register(scheduleRoutes);
 
   if (!isOAuthConfigured) {
     app.log.warn(

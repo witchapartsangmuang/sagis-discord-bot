@@ -27,12 +27,32 @@ const envSchema = z.object({
   /** ไม่บังคับที่ระดับ env เพราะ API ไม่ต้องใช้ — `src/bot.ts` ตรวจเองตอน boot */
   DISCORD_BOT_TOKEN: z.string().min(1).optional(),
 
+  /**
+   * ตั้งไว้ตอน dev เพื่อลง slash command แบบ guild-scoped ซึ่งเห็นผลทันที
+   * ปล่อยว่างจะลงเป็น global command ที่ Discord ใช้เวลากระจายนานกว่า
+   */
+  DEV_GUILD_ID: z.string().min(1).optional(),
+
   // ── Voice Guard defaults (BR-02) ใช้เมื่อ channel ยังไม่มี VoiceRule ใน DB
   VOICE_GUARD_DEFAULT_ENABLED: booleanFromEnv(true),
   VOICE_GUARD_DEFAULT_WINDOW_SECONDS: z.coerce.number().int().positive().default(600),
   VOICE_GUARD_DEFAULT_ALLOWED_LEAVE_COUNT: z.coerce.number().int().min(0).default(3),
   VOICE_GUARD_DEFAULT_COOLDOWN_SECONDS: z.coerce.number().int().positive().default(600),
   VOICE_GUARD_DEFAULT_COUNT_CHANNEL_MOVES: booleanFromEnv(true),
+
+  // ── Phase 4B: Progressive Cooldown (ปิดโดยค่าเริ่มต้นเพื่อคง BR-02 ไว้)
+  VOICE_GUARD_PROGRESSIVE_ENABLED: booleanFromEnv(false),
+  /** step เป็นวินาที คั่นด้วย comma — step สุดท้ายเป็นเพดาน */
+  VOICE_GUARD_PROGRESSIVE_STEPS: z
+    .string()
+    .default('300,600,1800')
+    .transform((value) =>
+      value
+        .split(',')
+        .map((part) => Number(part.trim()))
+        .filter((step) => Number.isInteger(step) && step > 0),
+    ),
+  VOICE_GUARD_ESCALATION_RESET_SECONDS: z.coerce.number().int().positive().default(86_400),
 
   // ── Phase 2: reliability และความยุติธรรม
   /** ถ้าตั้งไว้จะใช้ BullMQ เป็น persistent job queue แทน in-process scheduler (DEC-06) */

@@ -23,6 +23,11 @@ const ruleBody = z.object({
   cooldownSeconds: z.number().int().min(10).max(86_400).optional(),
   countChannelMoves: z.boolean().optional(),
   enabled: z.boolean().optional(),
+  // Phase 4B — Progressive Cooldown
+  progressiveEnabled: z.boolean().optional(),
+  /** step สุดท้ายเป็นเพดาน จึงจำกัดจำนวน step ไม่ให้ยาวเกินจำเป็น */
+  progressiveSteps: z.array(z.number().int().min(10).max(86_400)).min(1).max(10).optional(),
+  escalationResetSeconds: z.number().int().min(60).max(2_592_000).optional(),
 });
 
 export const ruleRoutes: FastifyPluginAsync = async (app) => {

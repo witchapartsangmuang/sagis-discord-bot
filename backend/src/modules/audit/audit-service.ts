@@ -16,6 +16,11 @@ export const AuditAction = {
   ExemptionAdded: 'EXEMPTION_ADDED',
   ExemptionRemoved: 'EXEMPTION_REMOVED',
   SettingsChanged: 'SETTINGS_CHANGED',
+  ScheduleChanged: 'SCHEDULE_CHANGED',
+  // Phase 4 — appeal
+  AppealSubmitted: 'APPEAL_SUBMITTED',
+  AppealApproved: 'APPEAL_APPROVED',
+  AppealRejected: 'APPEAL_REJECTED',
 } as const;
 
 export type AuditActionValue = (typeof AuditAction)[keyof typeof AuditAction];
