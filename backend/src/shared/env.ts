@@ -1,5 +1,11 @@
-import 'dotenv/config';
 import { z } from 'zod';
+
+/**
+ * ไม่มี `dotenv` โดยเจตนา — backend รันด้วย Bun ซึ่งโหลด `.env.local` จาก cwd
+ * ให้เองก่อน module แรกจะถูก evaluate (ครอบคลุม `bunx prisma` ด้วย)
+ *
+ * แปลว่าต้องรัน script จากโฟลเดอร์ `backend/` เสมอ ซึ่ง `bun run` ทำให้อยู่แล้ว
+ */
 
 /**
  * `z.coerce.boolean()` แปลง "false" เป็น true เพราะเป็น non-empty string
@@ -157,7 +163,7 @@ export type Env = z.infer<typeof envSchema>;
 /**
  * ตัดตัวแปรที่มีอยู่แต่ค่าว่างออกก่อน parse
  *
- * `.env` ที่เขียนว่า `DEV_GUILD_ID=` ทำให้ dotenv ใส่ค่าเป็น `''` ไม่ใช่ undefined
+ * `.env.local` ที่เขียนว่า `DEV_GUILD_ID=` ทำให้ Bun ใส่ค่าเป็น `''` ไม่ใช่ undefined
  * ซึ่ง `.optional()` ไม่ยอมรับ (มันอนุญาตแค่ undefined) และ `.default()` ก็ไม่ทำงาน
  * ผลคือไฟล์ env ที่เว้นค่าไว้ตามปกติจะทำให้ boot ล้มทั้งหมด
  *

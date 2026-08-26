@@ -32,7 +32,7 @@
 
 | Subproject | Stack | หน้าที่ |
 |---|---|---|
-| `backend/` | Node.js + TypeScript + Fastify | REST API สำหรับ Dashboard และ Discord Bot (คนละ entry point แต่ codebase เดียวกัน) |
+| `backend/` | Bun + TypeScript + Fastify | REST API สำหรับ Dashboard และ Discord Bot (คนละ entry point แต่ codebase เดียวกัน) |
 | `frontend/` | Next.js + TypeScript + Tailwind | Web Dashboard สำหรับผู้ดูแล |
 
 `package.json` ที่ root ทำหน้าที่เป็น **script runner เท่านั้น** ไม่ได้เป็น workspace root และไม่ hoist dependency
@@ -53,7 +53,7 @@ sagis-discord-bot/
 ├─ DISCORD_VOICE_GUARD_INITIAL_REQUIREMENTS(1).md
 │
 ├─ backend/
-│  ├─ .env                         # ไม่เข้า git — คัดลอกจาก .env.example
+│  ├─ .env.local                   # ไม่เข้า git — คัดลอกจาก .env.example, Bun โหลดให้เอง
 │  ├─ .env.example
 │  ├─ .gitignore
 │  ├─ README.md
@@ -222,11 +222,15 @@ sagis-discord-bot/
 |---|---|:---:|
 | `.env` | ไม่มีใครอ่าน — สารบัญรวม มีค่าจริง | ไม่ |
 | `.env.example` | ไม่มีใครอ่าน — สารบัญรวม ค่าว่าง | ใช่ |
-| `backend/.env` | `dotenv` ใน `backend/src/shared/env.ts` | ไม่ |
+| `backend/.env.local` | Bun โหลดจาก cwd ให้เอง แล้ว `backend/src/shared/env.ts` validate ด้วย zod | ไม่ |
 | `backend/.env.example` | ต้นแบบของ backend | ใช่ |
 | `frontend/.env.local` | Next.js (ยังไม่ได้สร้าง) | ไม่ |
 
-**เพิ่มตัวแปรใหม่ต้องแก้ 4 ที่:** `.env`, `.env.example`, `backend/.env` + `backend/.env.example`, และประกาศใน zod schema ที่ `backend/src/shared/env.ts`
+**เพิ่มตัวแปรใหม่ต้องแก้ 4 ที่:** `.env`, `.env.example`, `backend/.env.local` + `backend/.env.example`, และประกาศใน zod schema ที่ `backend/src/shared/env.ts`
+
+Bun โหลดไฟล์ env ตาม **cwd ของ process** ไม่ใช่ตำแหน่งของไฟล์ entry — script ของ backend
+จึงต้องรันจากโฟลเดอร์ `backend/` เสมอ ซึ่ง `bun run` และ script ที่ root (`cd backend && …`)
+ทำให้อยู่แล้ว ผลพลอยได้คือ `bunx prisma` เห็น `DATABASE_URL` ด้วยโดยไม่ต้องมี `.env` แยก
 
 ### ตัวแปรทั้งหมด
 
@@ -314,6 +318,20 @@ Bot และ API อยู่ใน codebase เดียวกันแต่�
 |---|---|---|---|
 | API | `src/server.ts` | 3001 | REST API สำหรับ Dashboard |
 | Bot | `src/bot.ts` | — | Long-running Gateway process ตาม NFR-01 |
+
+### Runtime
+
+backend รันบน **Bun** ทั้ง dev และ production — **เครื่องพัฒนาไม่ต้องมี Node.js**
+
+`dev` / `dev:bot` ใช้ `bun --watch` รัน TypeScript ตรง ๆ ส่วน `build` ยังใช้ `tsc` อยู่
+เพื่อให้ยังได้ type check เต็มรูปแบบ ไม่ใช่แค่ strip type ทิ้ง แล้ว `start` / `start:bot`
+รัน output ใน `dist/` ด้วย `bun`
+
+**ห้ามใส่ `tsx` หรือ `ts-node` กลับเข้ามา** — CLI ของเครื่องมือกลุ่มนี้ spawn process ลูก
+ด้วย `process.execPath` แล้วส่ง flag ของ Node (`--import file:///…/loader.mjs`) ตามไปด้วย
+เมื่อไม่มี Node บนเครื่อง `process.execPath` คือ `bun.exe` ซึ่งตีความ `--import` เป็น preload
+แล้วล้มด้วย `error: preload not found "file:///…"` ทั้งที่ไฟล์อยู่ครบ ถ้าต้องรัน TypeScript
+ให้เรียก `bun` ตรง ๆ
 
 ### โฟลเดอร์
 
@@ -404,7 +422,7 @@ bunx prisma migrate status
 |---|---|
 | `tsconfig.json` | ESM + `moduleResolution: NodeNext` + `verbatimModuleSyntax` |
 | `eslint.config.mjs` | flat config พร้อม type-aware rules |
-| `.env.example` | ต้นแบบของ `.env` — เพิ่ม env ใหม่ต้องเพิ่มที่นี่และที่ `src/shared/env.ts` ด้วย |
+| `.env.example` | ต้นแบบของ `.env.local` — เพิ่ม env ใหม่ต้องเพิ่มที่นี่และที่ `src/shared/env.ts` ด้วย |
 | `prisma/schema.prisma` | แก้แล้วต้องทำตามขั้นตอนใน [Migration](#migration) — **ห้ามรัน `prisma migrate dev`** |
 
 **ข้อควรระวัง:** โปรเจกต์เป็น ESM — import ไฟล์ภายในโปรเจกต์ต้องลงท้าย `.js` เช่น `import { env } from './shared/env.js'` แม้ไฟล์จริงจะเป็น `.ts`
@@ -448,9 +466,9 @@ requirements doc วางแผนให้มี `src/features/` และ `sr
 
 | Script | ทำอะไร |
 |---|---|
-| `dev` / `dev:bot` | รัน API / Bot พร้อม watch mode ผ่าน tsx |
-| `build` | compile TypeScript ไปที่ `dist/` |
-| `start` / `start:bot` | รัน build output ด้วย node |
+| `dev` / `dev:bot` | รัน API / Bot พร้อม watch mode ด้วย `bun --watch` |
+| `build` | compile TypeScript ไปที่ `dist/` ด้วย `tsc` |
+| `start` / `start:bot` | รัน build output ด้วย `bun` |
 | `typecheck` | `tsc --noEmit` |
 | `lint` | ESLint |
 | `db:generate` | `prisma generate` — รันอัตโนมัติผ่าน postinstall ด้วย |
@@ -506,6 +524,7 @@ requirements doc วางแผนให้มี `src/features/` และ `sr
 
 | วันที่ | การเปลี่ยนแปลง |
 |---|---|
+| 2026-08-26 | backend เปลี่ยนไปรันบน Bun ทั้งหมด — ถอด `tsx` และ `dotenv`, `dev`/`start` ใช้ `bun`, ย้ายไฟล์ env ที่อ่านจริงจาก `backend/.env` เป็น `backend/.env.local` และเพิ่มหัวข้อ Runtime |
 | 2026-08-26 | Phase 5 groundwork — เพิ่ม env 13 ตัวของ AI (fail-closed), `GuildSettings.ai*` 4 field, model `AIRequestLog`/`AIFeedback`, `src/ai/config.ts`, `src/ai/services/usage-service.ts`, `api/routes/ai.ts` และ retention ของ AI log |
 | 2026-08-26 | เพิ่ม `GuildSettings.aiPromptChannelId` (1 channel ต่อ guild), endpoint `GET /text-channels`, `modules/discord/display-names.ts`, `components/session-menu.tsx` และ baseline migration `0_init` พร้อมขั้นตอน Migration ที่ห้ามใช้ `migrate dev` |
 | 2026-08-11 | Phase 1 — เพิ่ม `backend/prisma/`, `src/modules/voice-guard/`, `src/modules/audit/`, `src/bot/events/`, `src/jobs/cooldown-scheduler.ts`, `src/database/prisma.ts` และ script `db:*` |

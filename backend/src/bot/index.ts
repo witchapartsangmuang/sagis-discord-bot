@@ -26,7 +26,7 @@ export type BotHandle = {
 export async function startBot(): Promise<BotHandle> {
   const token = env.DISCORD_BOT_TOKEN;
   if (!token) {
-    throw new Error('DISCORD_BOT_TOKEN ยังไม่ได้ตั้งค่า — เพิ่มลงใน backend/.env ก่อนรัน bot');
+    throw new Error('DISCORD_BOT_TOKEN ยังไม่ได้ตั้งค่า — เพิ่มลงใน backend/.env.local ก่อนรัน bot');
   }
 
   const client = new Client({

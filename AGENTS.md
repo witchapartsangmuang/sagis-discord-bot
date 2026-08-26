@@ -17,7 +17,7 @@
 
 **ทุกครั้งที่เพิ่ม ลบ หรือเปลี่ยนชื่อตัวแปร env ที่ไฟล์ใดก็ตาม ต้องอัปเดต `.env` และ `.env.example` ที่ root ด้วย**
 
-`.env` ที่ root เป็นสารบัญรวมของตัวแปรทุกตัวในโปรเจกต์ **ไม่มี process ไหนอ่านมันจริง** — backend อ่าน `backend/.env`, frontend อ่าน `frontend/.env.local` ไฟล์ที่ root มีหน้าที่เป็นจุดเดียวที่เห็นภาพรวมได้ครบ
+`.env` ที่ root เป็นสารบัญรวมของตัวแปรทุกตัวในโปรเจกต์ **ไม่มี process ไหนอ่านมันจริง** — backend อ่าน `backend/.env.local`, frontend อ่าน `frontend/.env.local` ไฟล์ที่ root มีหน้าที่เป็นจุดเดียวที่เห็นภาพรวมได้ครบ
 
 ไฟล์ที่ต้องซิงก์กันเสมอ:
 
@@ -25,8 +25,8 @@
 |---|---|
 | `.env` | สารบัญรวม มีค่าจริง ไม่เข้า git |
 | `.env.example` | สารบัญรวม ค่าว่าง เข้า git |
-| `backend/.env` | ค่าจริงที่ backend อ่าน ไม่เข้า git |
-| `backend/.env.example` | ต้นแบบของ backend เข้า git |
+| `backend/.env.local` | ค่าจริงที่ backend อ่าน — Bun โหลดให้เอง ไม่เข้า git |
+| `backend/.env.example` | ต้นแบบของ backend เข้า git (คัดลอกเป็น `.env.local`) |
 | `backend/src/shared/env.ts` | zod schema — ตัวแปรใหม่ของ backend ต้องประกาศที่นี่ด้วย |
 
 ห้ามใส่ค่า secret จริงลงไฟล์ `.env.example` ใด ๆ (NFR-02)
@@ -58,7 +58,9 @@ shadow database เพื่อ replay migration ซึ่ง Neon ไม่ไ�
 ## หมายเหตุทางเทคนิค
 
 - `backend/` เป็น ESM + `NodeNext` — import ไฟล์ภายในโปรเจกต์ต้องลงท้าย `.js`
-- ใช้ `bun` เป็น package manager
+- ใช้ `bun` เป็นทั้ง package manager และ runtime — **เครื่องนี้ไม่มี Node.js ติดตั้ง**
+- **ห้ามใส่ `tsx`, `ts-node` หรือเครื่องมือที่ spawn `node` กลับเข้ามา** — ตัว CLI พวกนี้ส่ง flag ของ Node (`--import file:///…`) ให้ `process.execPath` ซึ่งคือ `bun.exe` แล้วล้มด้วย `preload not found` ถ้าต้องรัน TypeScript ให้ใช้ `bun` ตรง ๆ
+- env ของ backend มาจาก `backend/.env.local` ที่ Bun โหลดให้เอง จึงต้องรัน script จากโฟลเดอร์ `backend/` เสมอ
 - `frontend/AGENTS.md` ถูก generate ทับโดย `next dev` ห้ามแก้เอง
 
 ## กฎเฉพาะโดเมนที่ห้ามละเมิด

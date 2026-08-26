@@ -1,6 +1,6 @@
 # Backend — SAGIS-DISCORD-BOT
 
-Node.js + TypeScript backend สำหรับ SAGIS-DISCORD-BOT ประกอบด้วย **สอง entry point แยกกัน** แต่ใช้ codebase เดียวกัน ตามข้อกำหนดในหัวข้อ 7 ของ requirements doc
+Bun + TypeScript backend สำหรับ SAGIS-DISCORD-BOT ประกอบด้วย **สอง entry point แยกกัน** แต่ใช้ codebase เดียวกัน ตามข้อกำหนดในหัวข้อ 7 ของ requirements doc
 
 | Entry point | ไฟล์ | หน้าที่ |
 |---|---|---|
@@ -9,9 +9,12 @@ Node.js + TypeScript backend สำหรับ SAGIS-DISCORD-BOT ประก�
 
 ## เริ่มต้นใช้งาน
 
+ต้องมี **Bun >= 1.1** — ไม่ต้องติดตั้ง Node.js เพราะทั้ง dev, production และ CLI
+ของ Prisma รันบน Bun ทั้งหมด (ดู [Runtime](#runtime))
+
 ```bash
-bun i                  # postinstall รัน prisma generate ให้อัตโนมัติ
-cp .env.example .env   # แล้วเติม DATABASE_URL, DIRECT_URL, DISCORD_BOT_TOKEN
+bun i                        # postinstall รัน prisma generate ให้อัตโนมัติ
+cp .env.example .env.local   # แล้วเติม DATABASE_URL, DIRECT_URL, DISCORD_BOT_TOKEN
 bunx prisma migrate deploy   # สร้างตารางบน PostgreSQL (DB เปล่า)
 
 bun run dev       # API ที่ http://localhost:3001
@@ -38,6 +41,23 @@ curl http://localhost:3001/health
 | `db:migrate` | `prisma migrate dev` — **ห้ามใช้กับ DB นี้** ดูขั้นตอนใน `../PROJECT_STRUCTURE.md` |
 | `db:deploy` | `prisma migrate deploy` — ใช้ตอน production |
 | `db:studio` | เปิด Prisma Studio |
+
+## Runtime
+
+backend รันบน **Bun** ทั้ง dev และ production ไม่ต้องมี Node.js บนเครื่อง
+
+`dev` / `dev:bot` ใช้ `bun --watch` รัน TypeScript ตรง ๆ ส่วน `start` / `start:bot`
+รัน output ที่ `tsc` compile ไว้ — `build` ยังใช้ `tsc` อยู่เพื่อให้ยังได้ type check
+เต็มรูปแบบตอน build ไม่ใช่แค่ strip type ทิ้ง
+
+**ห้ามใช้ `tsx`** — CLI ของมัน spawn process ลูกด้วย `process.execPath` แล้วส่ง
+`--import file:///…/loader.mjs` เข้าไป ซึ่งเป็น flag ของ Node เมื่อ `process.execPath`
+เป็น `bun.exe` Bun จะตีความ `--import` เป็น preload แล้วล้มด้วย
+`error: preload not found "file:///…"` ทั้งที่ไฟล์อยู่ครบ
+
+env มาจาก `.env.local` ที่ Bun โหลดจาก cwd ให้เองก่อน module แรกถูก evaluate
+ครอบคลุม `bunx prisma` ด้วย จึงไม่ต้องใช้ `dotenv` และไม่ต้องมี `.env` แยกให้ Prisma
+แต่แปลว่า**ต้องรัน script จากโฟลเดอร์ `backend/` เสมอ** ซึ่ง `bun run` ทำให้อยู่แล้ว
 
 ## โครงสร้าง
 
@@ -146,7 +166,7 @@ endpoint ที่เรียก OpenAI จริง (Phase 5), Analytics (Phas
 
 ## ทดสอบตาม Acceptance Criteria
 
-ตั้งค่าใน `.env` ให้ทดสอบเร็วขึ้นก่อน แล้วรีสตาร์ต bot:
+ตั้งค่าใน `.env.local` ให้ทดสอบเร็วขึ้นก่อน แล้วรีสตาร์ต bot:
 
 ```bash
 VOICE_GUARD_DEFAULT_WINDOW_SECONDS=120
