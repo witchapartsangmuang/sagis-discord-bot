@@ -1,10 +1,11 @@
 import cookie from '@fastify/cookie';
 import cors from '@fastify/cors';
 import Fastify from 'fastify';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
 import { env, isOAuthConfigured } from '../shared/env.js';
 import { logger } from '../shared/logger.js';
 import { registerAuth } from './plugins/auth.js';
+import { aiRoutes } from './routes/ai.js';
 import { appealRoutes } from './routes/appeals.js';
 import { auditRoutes } from './routes/audit.js';
 import { authRoutes } from './routes/auth.js';
@@ -17,7 +18,7 @@ import { scheduleRoutes } from './routes/schedules.js';
 
 export async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify({
-    loggerInstance: logger.child({ component: 'api' }),
+    loggerInstance: logger.child({ component: 'api' }) as FastifyBaseLogger,
     // OAuth callback อยู่หลัง reverse proxy ตอน deploy จริง
     trustProxy: true,
   });
@@ -49,6 +50,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(auditRoutes);
   await app.register(appealRoutes);
   await app.register(scheduleRoutes);
+  await app.register(aiRoutes);
 
   if (!isOAuthConfigured) {
     app.log.warn(

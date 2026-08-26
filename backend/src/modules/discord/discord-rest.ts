@@ -111,6 +111,14 @@ export type DiscordUser = {
 /** ChannelType.GuildVoice = 2, GuildStageVoice = 13 */
 export const VOICE_CHANNEL_TYPES = new Set([2, 13]);
 
+/**
+ * ChannelType.GuildText = 0, GuildAnnouncement = 5
+ *
+ * ไม่รวม thread (10/11/12) เพราะ thread ถูกปิดอัตโนมัติได้และ id เปลี่ยนบ่อย
+ * ไม่เหมาะเป็นปลายทางที่ตั้งค่าไว้ถาวร
+ */
+export const TEXT_CHANNEL_TYPES = new Set([0, 5]);
+
 export const getBotGuilds = (): Promise<DiscordGuildSummary[]> =>
   botRequest<DiscordGuildSummary[]>('/users/@me/guilds');
 
@@ -127,6 +135,21 @@ export const getChannel = (channelId: string): Promise<DiscordChannel> =>
   botRequest<DiscordChannel>(`/channels/${channelId}`);
 
 export const getBotUser = (): Promise<DiscordUser> => botRequest<DiscordUser>('/users/@me');
+
+/**
+ * ข้อมูลผู้ใช้ระดับ Discord ไม่ผูกกับ guild
+ *
+ * ใช้เป็น fallback ตอนที่คนออกจาก server ไปแล้ว แต่ยังมีประวัติค้างอยู่ใน DB
+ * จึงยังต้องแสดงชื่อให้ผู้ดูแลอ่านได้ ไม่ใช่โชว์เลข snowflake เปล่า ๆ
+ */
+export async function getUser(userId: string): Promise<DiscordUser | null> {
+  try {
+    return await botRequest<DiscordUser>(`/users/${userId}`);
+  } catch (error) {
+    if (error instanceof DiscordRestError && error.status === 404) return null;
+    throw error;
+  }
+}
 
 /** คืน null เมื่อผู้ใช้ไม่ได้อยู่ใน guild นั้น ซึ่งเป็นเคสปกติไม่ใช่ error */
 export async function getGuildMember(

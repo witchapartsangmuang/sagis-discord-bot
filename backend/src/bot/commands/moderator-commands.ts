@@ -2,7 +2,10 @@ import { ChannelType, MessageFlags, PermissionFlagsBits, SlashCommandBuilder } f
 import { prisma } from '../../database/prisma.js';
 import { listAppeals, reviewAppeal } from '../../modules/appeals/appeal-service.js';
 import { findActiveCooldown, releaseCooldown } from '../../modules/voice-guard/cooldown-service.js';
-import { countLeavesSince, resolveWindowStart } from '../../modules/voice-guard/leave-tracker.js';
+import {
+  countCountableLeaves,
+  resolveWindowStart,
+} from '../../modules/voice-guard/activity-tracker.js';
 import { resolveRule } from '../../modules/voice-guard/rule-service.js';
 import { describeRule, formatSeconds, isModerator } from './helpers.js';
 import type { CommandContext, CommandDefinition } from './types.js';
@@ -69,7 +72,7 @@ export const voiceStatusCommand: CommandDefinition = {
     ]);
 
     const [leaveCount, lockHistory] = await Promise.all([
-      countLeavesSince({ guildId, channelId, userId: user.id, since }),
+      countCountableLeaves({ guildId, channelId, userId: user.id, since }),
       prisma.voiceCooldown.count({
         where: {
           guildId,

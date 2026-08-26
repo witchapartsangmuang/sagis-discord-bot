@@ -2,7 +2,6 @@ import { Client, Events, GatewayIntentBits } from 'discord.js';
 import { disconnectPrisma } from '../database/prisma.js';
 import { startBackgroundJobs, type JobRunnerHandle } from '../jobs/index.js';
 import { AlertKind, raiseAlert, resolveAlerts } from '../modules/monitoring/alert-service.js';
-import { clearAllPendingEvaluations } from '../modules/voice-guard/pending-evaluation.js';
 import { reconcileCooldowns } from '../modules/voice-guard/reconciliation.js';
 import { env } from '../shared/env.js';
 import { logger } from '../shared/logger.js';
@@ -68,7 +67,6 @@ export async function startBot(): Promise<BotHandle> {
   return {
     stop: async () => {
       guildRegistry.stop();
-      clearAllPendingEvaluations();
       await jobs.stop();
       await client.destroy();
       await disconnectPrisma();

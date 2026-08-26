@@ -5,7 +5,8 @@ import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { Badge, Card, Empty, ErrorBox, Spinner } from "@/components/ui";
 import { useApi } from "@/hooks/use-api";
-import { guildIconUrl, logout } from "@/lib/api";
+import { SessionMenu } from "@/components/session-menu";
+import { guildIconUrl } from "@/lib/api";
 import type { ManageableGuild, SessionUser } from "@/lib/types";
 
 export default function HomePage() {
@@ -56,19 +57,7 @@ export default function HomePage() {
             แสดงเฉพาะ server ที่คุณมีสิทธิ์ Manage Server และมี bot ติดตั้งอยู่
           </p>
         </div>
-        <div className="flex items-center gap-3 text-sm">
-          <span className="text-black/60 dark:text-white/60">
-            {user.globalName ?? user.username}
-          </span>
-          <button
-            onClick={() => {
-              void logout().then(() => router.replace("/login"));
-            }}
-            className="rounded-lg border border-black/15 px-3 py-1.5 font-medium transition hover:bg-black/5 dark:border-white/20 dark:hover:bg-white/10"
-          >
-            ออกจากระบบ
-          </button>
-        </div>
+        <SessionMenu user={user} />
       </header>
 
       <Card>
@@ -99,8 +88,14 @@ export default function HomePage() {
                     </span>
                   )}
                   <span className="flex-1 font-medium">{guild.name}</span>
-                  {guild.isOwner && <Badge tone="info">เจ้าของ</Badge>}
-                  {!guild.isOwner && guild.isAdministrator && <Badge>Admin</Badge>}
+                  {/* แสดงป้ายเดียวตามลำดับสิทธิ์สูงสุดที่มี */}
+                  {guild.isOwner ? (
+                    <Badge tone="info">Owner</Badge>
+                  ) : guild.isAdministrator ? (
+                    <Badge tone="warning">Admin</Badge>
+                  ) : guild.isManager ? (
+                    <Badge>Manager</Badge>
+                  ) : null}
                 </Link>
               </li>
             );

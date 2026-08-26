@@ -55,11 +55,21 @@ const envSchema = z.object({
   VOICE_GUARD_ESCALATION_RESET_SECONDS: z.coerce.number().int().positive().default(86_400),
 
   // ── Phase 2: reliability และความยุติธรรม
-  /** ถ้าตั้งไว้จะใช้ BullMQ เป็น persistent job queue แทน in-process scheduler (DEC-06) */
-  REDIS_URL: z.string().min(1).optional(),
+  /**
+   * ถ้าตั้งไว้จะใช้ BullMQ เป็น persistent job queue แทน in-process scheduler (DEC-06)
+   *
+   * บังคับให้มี scheme เพราะค่าอย่าง `redis` เฉย ๆ ioredis จะตีความเป็น hostname
+   * แล้วต่อไม่ติดแบบ asynchronous — จับไม่ได้ตอน startup และทำให้ auto unlock
+   * หยุดทำงานเงียบ ๆ ทั้งที่ระบบดูเหมือนปกติ ยอมให้ boot ล้มดังกว่า
+   */
+  REDIS_URL: z
+    .string()
+    .min(1)
+    .refine((value) => /^rediss?:\/\//.test(value), {
+      message: 'ต้องเป็น URL เต็มรูปแบบ เช่น redis://localhost:6379 หรือ rediss://…',
+    })
+    .optional(),
   COOLDOWN_SWEEP_INTERVAL_SECONDS: z.coerce.number().int().min(1).default(15),
-  /** กลับเข้าห้องเดิมภายในเวลานี้ = ถือว่าหลุดเน็ต ไม่นับเป็นการออก */
-  LEAVE_GRACE_PERIOD_SECONDS: z.coerce.number().int().min(0).default(10),
   /** Discord ส่ง event ซ้ำได้ — event เดิมภายในช่วงนี้ถูกทิ้ง */
   DUPLICATE_EVENT_WINDOW_MS: z.coerce.number().int().min(0).default(1500),
   /** ไม่นับเมื่อ moderator หรือ bot เป็นผู้ย้าย/ตัดสมาชิกออก */
@@ -83,12 +93,88 @@ const envSchema = z.object({
   SESSION_TTL_SECONDS: z.coerce.number().int().positive().default(604_800),
   /** origin ของ Dashboard ใช้ทั้ง CORS และปลายทางหลัง login สำเร็จ */
   DASHBOARD_ORIGIN: z.string().min(1).default('http://localhost:3000'),
+
+  // ── Phase 5: AI Assistant
+  //
+  // ทุกตัวในกลุ่มนี้เป็น backend-only ห้ามมีคู่ที่เป็น NEXT_PUBLIC_* เด็ดขาด
+  // FR-AI-01 และ AC-AI-06 ห้าม key ปรากฏใน browser bundle, network response,
+  // client log, audit log หรือ prompt — แม้แต่ชื่อ model ก็ต้องให้ frontend
+  // ถามผ่าน API ไม่ใช่อ่านจาก env ของตัวเอง (NFR-AI-06)
+
+  /** FR-AI-14 — flag ระดับระบบ ปิดไว้เป็นค่าเริ่มต้น */
+  AI_ENABLED: booleanFromEnv(false),
+
+  /**
+   * NFR-AI-01 — key อยู่ที่ backend เท่านั้น
+   *
+   * เป็น optional โดยเจตนา ไม่ใช่ required เพราะ FR-AI-05 กำหนดว่า rule engine
+   * ต้องทำงานได้แม้ AI ล่มหรือยังไม่ได้ตั้งค่า ถ้าตั้งเป็น required แล้วลืมใส่
+   * bot จะ boot ไม่ขึ้นทั้งตัว ซึ่งเปลี่ยนฟีเจอร์เสริมให้กลายเป็น dependency
+   */
+  OPENAI_API_KEY: z.string().min(1).optional(),
+  OPENAI_BASE_URL: z
+    .string()
+    .min(1)
+    .refine((value) => value.startsWith('https://'), {
+      message: 'ต้องเป็น https:// เพื่อไม่ส่ง API key ผ่าน plaintext',
+    })
+    .optional(),
+
+  /**
+   * NFR-AI-06 / DEC-AI-06 — ไม่ใส่ default โดยเจตนา
+   *
+   * การใส่ชื่อ model ไว้เป็น default เท่ากับตัดสินใจแทนเจ้าของระบบ ทั้งที่
+   * DEC-AI-06 ระบุว่าต้องเลือกจากผล cost/latency/quality test ก่อน
+   * ปล่อยว่างแล้วให้ระบบปฏิเสธการเรียก AI ปลอดภัยกว่าเดาให้
+   */
+  OPENAI_MODEL: z.string().min(1).optional(),
+  OPENAI_FALLBACK_MODEL: z.string().min(1).optional(),
+
+  // NFR-AI-02 — timeout และ retry ที่มีเพดาน ห้าม retry ไม่สิ้นสุด
+  OPENAI_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(120_000).default(30_000),
+  OPENAI_MAX_RETRIES: z.coerce.number().int().min(0).max(5).default(2),
+
+  // NFR-AI-03 — เพดาน output, งบ และ rate limit
+  AI_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(64).max(32_000).default(1_500),
+  /**
+   * งบเป็น USD — **`0` หมายถึงห้ามใช้ ไม่ใช่ไม่จำกัด**
+   *
+   * ตั้ง 0 เป็นค่าเริ่มต้นเพื่อให้ระบบ fail closed: ต่อให้ใส่ key แล้ว
+   * ก็ยังเรียก AI ไม่ได้จนกว่าจะตั้งงบอย่างตั้งใจ (DEC-AI-05 ยัง Pending)
+   */
+  AI_DAILY_BUDGET_USD: z.coerce.number().min(0).default(0),
+  AI_MONTHLY_BUDGET_USD: z.coerce.number().min(0).default(0),
+  /** `0` = ห้ามใช้ เช่นเดียวกับงบ */
+  AI_RATE_LIMIT_PER_USER_HOURLY: z.coerce.number().int().min(0).default(20),
+  AI_RATE_LIMIT_PER_GUILD_DAILY: z.coerce.number().int().min(0).default(200),
+
+  /** §11 Privacy — retention ของ AI log ต้องแยกจาก voice event */
+  AI_LOG_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(30),
 });
 
 export type Env = z.infer<typeof envSchema>;
 
+/**
+ * ตัดตัวแปรที่มีอยู่แต่ค่าว่างออกก่อน parse
+ *
+ * `.env` ที่เขียนว่า `DEV_GUILD_ID=` ทำให้ dotenv ใส่ค่าเป็น `''` ไม่ใช่ undefined
+ * ซึ่ง `.optional()` ไม่ยอมรับ (มันอนุญาตแค่ undefined) และ `.default()` ก็ไม่ทำงาน
+ * ผลคือไฟล์ env ที่เว้นค่าไว้ตามปกติจะทำให้ boot ล้มทั้งหมด
+ *
+ * แก้ที่จุดเดียวตรงนี้ดีกว่าไปใส่ preprocess ทีละ field ทั้ง 25 ตัว
+ */
+function withoutEmptyValues(source: NodeJS.ProcessEnv): Record<string, string> {
+  const result: Record<string, string> = {};
+
+  for (const [key, value] of Object.entries(source)) {
+    if (value !== undefined && value !== '') result[key] = value;
+  }
+
+  return result;
+}
+
 function loadEnv(): Env {
-  const parsed = envSchema.safeParse(process.env);
+  const parsed = envSchema.safeParse(withoutEmptyValues(process.env));
 
   if (!parsed.success) {
     const details = parsed.error.issues
@@ -136,3 +222,26 @@ export function requireOAuthConfig(): {
 export const isOAuthConfigured = Boolean(
   env.DISCORD_CLIENT_ID && env.DISCORD_CLIENT_SECRET && env.SESSION_SECRET,
 );
+
+/**
+ * เหตุผลที่ AI ใช้งานไม่ได้ ณ ระดับระบบ
+ *
+ * คืนเป็นรายการเหตุผลไม่ใช่ boolean เพื่อให้ Dashboard บอกผู้ดูแลได้ว่าต้องตั้งอะไรต่อ
+ * แทนที่จะขึ้นแค่ว่า "AI ใช้ไม่ได้" แล้วปล่อยให้ไปเดาเอง
+ */
+export function systemAiBlockers(): string[] {
+  const blockers: string[] = [];
+
+  if (!env.AI_ENABLED) blockers.push('AI_ENABLED ยังเป็น false');
+  if (!env.OPENAI_API_KEY) blockers.push('ยังไม่ได้ตั้ง OPENAI_API_KEY');
+  if (!env.OPENAI_MODEL) blockers.push('ยังไม่ได้เลือก OPENAI_MODEL (DEC-AI-06)');
+  if (env.AI_DAILY_BUDGET_USD <= 0) blockers.push('AI_DAILY_BUDGET_USD ยังเป็น 0');
+  if (env.AI_MONTHLY_BUDGET_USD <= 0) blockers.push('AI_MONTHLY_BUDGET_USD ยังเป็น 0');
+  if (env.AI_RATE_LIMIT_PER_USER_HOURLY <= 0) blockers.push('AI_RATE_LIMIT_PER_USER_HOURLY เป็น 0');
+  if (env.AI_RATE_LIMIT_PER_GUILD_DAILY <= 0) blockers.push('AI_RATE_LIMIT_PER_GUILD_DAILY เป็น 0');
+
+  return blockers;
+}
+
+/** true เมื่อระบบพร้อมเรียก AI — ยังต้องเช็ค flag ระดับ guild อีกชั้น */
+export const isAiConfigured = (): boolean => systemAiBlockers().length === 0;

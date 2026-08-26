@@ -80,9 +80,18 @@ sagis-discord-bot/
 │     │     ├─ rules.ts            # rule CRUD + change history
 │     │     ├─ exemptions.ts       # exempt user/role
 │     │     ├─ cooldowns.ts        # active list, evidence, manual release
-│     │     └─ audit.ts            # audit log + ตัวกรอง
+│     │     ├─ audit.ts            # audit log + ตัวกรอง
+│     │     ├─ appeals.ts          # คำร้องขอปลดระงับ + review (Phase 4B)
+│     │     ├─ schedules.ts        # Scheduled Rules ตามวันเวลา (Phase 4B)
+│     │     └─ ai.ts               # GET /ai/usage (Phase 5)
 │     ├─ bot/
 │     │  ├─ index.ts               # Gateway bootstrap + intents + gateway monitoring
+│     │  ├─ commands/
+│     │  │  ├─ index.ts            # registry + ลงทะเบียน slash command
+│     │  │  ├─ types.ts
+│     │  │  ├─ helpers.ts          # guard moderator + format กฎ
+│     │  │  ├─ member-commands.ts  # /status /voice-rules /my-voice-history /appeal
+│     │  │  └─ moderator-commands.ts # /voice-status /voice-unlock /appeals /appeal-review
 │     │  └─ events/
 │     │     ├─ voice-state-update.ts
 │     │     ├─ interaction-create.ts
@@ -94,6 +103,8 @@ sagis-discord-bot/
 │     │  │  ├─ pending-evaluation.ts # grace period / network reconnect tolerance
 │     │  │  ├─ moderator-action.ts # ตรวจว่า moderator เป็นผู้ย้าย/ตัดออก
 │     │  │  ├─ rule-service.ts     # ค่ากฎ + upsert + change history (BR-02)
+│     │  │  ├─ schedule-service.ts # เลือกช่วงเวลาที่ทับค่ากฎ (Phase 4B)
+│     │  │  ├─ escalation.ts       # progressive cooldown + เพดาน (Phase 4B)
 │     │  │  ├─ exemption-service.ts # bot/user/role ที่ยกเว้น (FR-BOT-07)
 │     │  │  ├─ leave-tracker.ts    # บันทึกและนับ sliding window
 │     │  │  ├─ permission-service.ts # Connect override ฝั่ง gateway (BR-03, AC-07)
@@ -111,7 +122,12 @@ sagis-discord-bot/
 │     │  │  └─ authorization-service.ts # ตรวจ Manage Guild จาก Discord ทุกครั้ง
 │     │  ├─ discord/
 │     │  │  ├─ discord-rest.ts     # Discord REST client + permission calculation
+│     │  │  ├─ display-names.ts    # แปลง snowflake เป็นชื่อ user/channel พร้อม cache
 │     │  │  └─ guild-registry-service.ts # BotGuild persistence + lifecycle sync
+│     │  ├─ appeals/
+│     │  │  └─ appeal-service.ts   # ยื่น/พิจารณาคำร้อง (Phase 4A/4B)
+│     │  ├─ notifications/
+│     │  │  └─ member-notifier.ts  # DM ตอน lock/unlock (Phase 4A)
 │     │  ├─ monitoring/
 │     │  │  └─ alert-service.ts    # SystemAlert + แจ้งเข้า Discord channel
 │     │  └─ settings/
@@ -124,15 +140,18 @@ sagis-discord-bot/
 │     │  └─ retention-job.ts       # ลบข้อมูลเกินอายุ (DEC-05)
 │     ├─ database/
 │     │  └─ prisma.ts              # Prisma client instance
-│     ├─ ai/                       # (ว่าง) AI Assistant แยกจาก enforcement path
-│     │  ├─ prompts/
-│     │  ├─ schemas/
+│     ├─ ai/                       # AI Assistant — แยกจาก enforcement path
+│     │  ├─ config.ts             # ประตู fail-closed + requireAiConfig (FR-AI-14)
 │     │  ├─ services/
-│     │  └─ safety/
+│     │  │  └─ usage-service.ts   # รวมยอด token/งบจาก AIRequestLog (NFR-AI-03)
+│     │  ├─ prompts/              # (ว่าง) รอ Phase 5
+│     │  ├─ schemas/              # (ว่าง) รอ Phase 5
+│     │  └─ safety/               # (ว่าง) รอ Phase 5
 │     └─ shared/
 │        ├─ env.ts                 # env validation ด้วย zod
 │        ├─ logger.ts              # pino logger กลาง
 │        ├─ permission-bits.ts     # ตรรกะ bit ของ Connect (pure, ใช้ร่วม 2 ทาง)
+│        ├─ time.ts               # แปลง UTC เป็นวัน/นาทีตาม timezone ของ guild
 │        └─ shutdown.ts            # graceful shutdown ใช้ร่วมทั้ง 2 process
 │
 └─ frontend/
@@ -166,7 +185,8 @@ sagis-discord-bot/
       │     ├─ audit/page.tsx      # FR-WEB-07
       │     └─ settings/page.tsx
       ├─ components/
-      │  └─ ui.tsx                 # Card, Button, Badge, Field ฯลฯ
+      │  ├─ ui.tsx                 # Card, Button, Badge, Field ฯลฯ
+      │  └─ session-menu.tsx       # ชื่อผู้ใช้ + ปุ่มออกจากระบบ (อยู่ทุกหน้า)
       ├─ hooks/
       │  └─ use-api.ts             # fetch hook พร้อม credentials
       └─ lib/
@@ -252,6 +272,28 @@ Phase 3 — Dashboard และ OAuth2
 | `SESSION_TTL_SECONDS` | `604800` | อายุ session (7 วัน) |
 | `DASHBOARD_ORIGIN` | `http://localhost:3000` | ใช้ทั้ง CORS allowlist และปลายทางหลัง login |
 
+Phase 5 — AI Assistant (**backend เท่านั้น ห้ามมีคู่ `NEXT_PUBLIC_*`**)
+
+FR-AI-01 และ AC-AI-06 ห้าม API key ปรากฏใน browser bundle, network response,
+client log, audit log หรือ prompt — แม้แต่ชื่อ model ก็ต้องให้ frontend ถามผ่าน API
+ไม่ใช่อ่านจาก env ของตัวเอง (NFR-AI-06)
+
+| ตัวแปร | ค่าเริ่มต้น | หน้าที่ |
+|---|---|---|
+| `AI_ENABLED` | `false` | flag ระดับระบบ (FR-AI-14) |
+| `OPENAI_API_KEY` | ว่าง | optional โดยเจตนา — AI ล่มต้องไม่ทำให้ bot boot ไม่ขึ้น (FR-AI-05) |
+| `OPENAI_BASE_URL` | ว่าง | เผื่อ proxy/Azure บังคับ `https://` |
+| `OPENAI_MODEL` | ว่าง | **ไม่มี default โดยเจตนา** — DEC-AI-06 ต้องเลือกจากผลทดสอบเอง |
+| `OPENAI_FALLBACK_MODEL` | ว่าง | model สำรอง (DEC-AI-06) |
+| `OPENAI_TIMEOUT_MS` | `30000` | NFR-AI-02 |
+| `OPENAI_MAX_RETRIES` | `2` | NFR-AI-02 — ห้าม retry ไม่สิ้นสุด |
+| `AI_MAX_OUTPUT_TOKENS` | `1500` | NFR-AI-03 |
+| `AI_DAILY_BUDGET_USD` | `0` | **`0` = ห้ามใช้ ไม่ใช่ไม่จำกัด** (DEC-AI-05) |
+| `AI_MONTHLY_BUDGET_USD` | `0` | เช่นเดียวกับงบรายวัน |
+| `AI_RATE_LIMIT_PER_USER_HOURLY` | `20` | NFR-AI-03 |
+| `AI_RATE_LIMIT_PER_GUILD_DAILY` | `200` | NFR-AI-03 |
+| `AI_LOG_RETENTION_DAYS` | `30` | หัวข้อ 11 — แยกจาก retention ของ voice event |
+
 Frontend
 
 | ตัวแปร | ค่าเริ่มต้น | หน้าที่ |
@@ -288,7 +330,7 @@ Bot และ API อยู่ใน codebase เดียวกันแต่�
 | `src/modules/settings/` | ตั้งค่าระดับ guild | Phase 2 เสร็จ |
 | `src/jobs/` | Background job — auto unlock, retention | in-process หรือ BullMQ |
 | `src/database/` | Prisma client + query helper | มี client แล้ว |
-| `src/ai/` | AI Assistant — **ต้องแยกจาก enforcement path** ไม่ให้กระทบการบังคับใช้กฎ | ว่าง (Phase 5) |
+| `src/ai/` | AI Assistant — **ต้องแยกจาก enforcement path** ไม่ให้กระทบการบังคับใช้กฎ | มีชั้นตั้งค่า/คุมงบแล้ว ยังไม่เรียก OpenAI |
 | `src/shared/` | ของกลางที่ทั้ง API และ Bot ใช้ร่วมกัน | env, logger, shutdown, permission-bits |
 
 ### สองทางที่แก้ Discord permission ได้
@@ -315,14 +357,46 @@ Bot กับ API เป็นคนละ process จึงมีสองเ�
 | `VoiceCooldown` | สถานะการระงับ + `originalConnectState` + retry state |
 | `AuditLog` | Lock, Unlock, Rule change, Error |
 | `GuildExemption` | รายชื่อ user/role ที่ยกเว้น |
-| `GuildSettings` | notification channel, timezone, retention, สวิตช์การเตือน |
+| `GuildSettings` | notification channel, **AI prompt channel**, timezone, retention, สวิตช์การเตือน |
 | `VoiceWarning` | ประวัติการเตือนก่อนถึงเกณฑ์ |
 | `SystemAlert` | ปัญหาที่ผู้ดูแลต้องรู้ — permission หาย, gateway หลุด, unlock ล้มเหลว |
 | `AdminSession` | session ของ Dashboard — **ไม่เก็บ token ของผู้ใช้** |
 | `RuleChangeHistory` | before/after ของทุกการแก้กฎ |
+| `AIRequestLog` | metadata ของทุกการเรียก AI — **ไม่เก็บ prompt/response** (FR-AI-12, DEC-AI-04) |
+| `AIFeedback` | ผู้ดูแลบอกว่าคำตอบมีประโยชน์หรือผิด (FR-AI-13) |
 | `BotGuild` | registry ของ Server ที่ Bot ติดตั้งอยู่ พร้อมสถานะและเวลา sync |
 
 `VoiceCooldown.activeKey` เป็น unique nullable — บังคับว่ามี cooldown `ACTIVE` ได้ครั้งละ 1 ต่อ `guildId + channelId + userId` โดยไม่ต้องใช้ partial index
+
+### Migration
+
+`0_init` คือ baseline ที่แทน schema ทั้งก้อน ส่วนไฟล์ที่ตามมาเป็น patch เพิ่มเติม
+
+**ห้ามรัน `prisma migrate dev` กับ DB ชุดนี้** — มันจะขอ reset และลบข้อมูลทั้งหมด
+สาเหตุคือ DB ถูกสร้างด้วย `prisma db push` มาก่อน แล้วค่อย baseline ทีหลัง
+Prisma จึงต้องใช้ shadow database เพื่อ replay migration ซึ่ง Neon ไม่ได้เปิดให้สร้างเอง
+
+ขั้นตอนเวลาแก้ schema:
+
+```bash
+# 1. แก้ prisma/schema.prisma
+
+# 2. เขียน migration ด้วยมือแบบ idempotent (ADD COLUMN IF NOT EXISTS, CREATE TABLE IF NOT EXISTS)
+#    ที่ prisma/migrations/<timestamp>_<ชื่อ>/migration.sql
+
+# 3. apply แล้วบันทึกว่า applied โดยไม่ให้ Prisma แตะข้อมูล
+bunx prisma db execute --file prisma/migrations/<ชื่อ>/migration.sql --schema prisma/schema.prisma
+bunx prisma migrate resolve --applied <ชื่อ>
+
+# 4. regenerate client (หยุด bot/api ก่อน ไม่งั้นติด EPERM ที่ query engine)
+bun run db:generate
+
+# 5. ยืนยัน
+bunx prisma migrate status
+```
+
+**ทุก migration ต้อง idempotent** เพราะ baseline สร้างทุกอย่างอยู่แล้ว การ deploy
+บน DB เปล่าจะรัน baseline ก่อนแล้วรัน patch ตามหลัง ถ้า patch ไม่ idempotent จะพัง
 
 ### Config
 
@@ -331,7 +405,7 @@ Bot กับ API เป็นคนละ process จึงมีสองเ�
 | `tsconfig.json` | ESM + `moduleResolution: NodeNext` + `verbatimModuleSyntax` |
 | `eslint.config.mjs` | flat config พร้อม type-aware rules |
 | `.env.example` | ต้นแบบของ `.env` — เพิ่ม env ใหม่ต้องเพิ่มที่นี่และที่ `src/shared/env.ts` ด้วย |
-| `prisma/schema.prisma` | แก้แล้วต้องรัน `bun run db:migrate` และ `bun run db:generate` |
+| `prisma/schema.prisma` | แก้แล้วต้องทำตามขั้นตอนใน [Migration](#migration) — **ห้ามรัน `prisma migrate dev`** |
 
 **ข้อควรระวัง:** โปรเจกต์เป็น ESM — import ไฟล์ภายในโปรเจกต์ต้องลงท้าย `.js` เช่น `import { env } from './shared/env.js'` แม้ไฟล์จริงจะเป็น `.ts`
 
@@ -380,7 +454,7 @@ requirements doc วางแผนให้มี `src/features/` และ `sr
 | `typecheck` | `tsc --noEmit` |
 | `lint` | ESLint |
 | `db:generate` | `prisma generate` — รันอัตโนมัติผ่าน postinstall ด้วย |
-| `db:migrate` | `prisma migrate dev` — สร้าง migration ใหม่ตอน dev |
+| `db:migrate` | `prisma migrate dev` — **ใช้กับ DB นี้ไม่ได้** ดู [Migration](#migration) |
 | `db:deploy` | `prisma migrate deploy` — ใช้ตอน production |
 | `db:studio` | เปิด Prisma Studio ดูข้อมูล |
 
@@ -432,6 +506,8 @@ requirements doc วางแผนให้มี `src/features/` และ `sr
 
 | วันที่ | การเปลี่ยนแปลง |
 |---|---|
+| 2026-08-26 | Phase 5 groundwork — เพิ่ม env 13 ตัวของ AI (fail-closed), `GuildSettings.ai*` 4 field, model `AIRequestLog`/`AIFeedback`, `src/ai/config.ts`, `src/ai/services/usage-service.ts`, `api/routes/ai.ts` และ retention ของ AI log |
+| 2026-08-26 | เพิ่ม `GuildSettings.aiPromptChannelId` (1 channel ต่อ guild), endpoint `GET /text-channels`, `modules/discord/display-names.ts`, `components/session-menu.tsx` และ baseline migration `0_init` พร้อมขั้นตอน Migration ที่ห้ามใช้ `migrate dev` |
 | 2026-08-11 | Phase 1 — เพิ่ม `backend/prisma/`, `src/modules/voice-guard/`, `src/modules/audit/`, `src/bot/events/`, `src/jobs/cooldown-scheduler.ts`, `src/database/prisma.ts` และ script `db:*` |
 | 2026-08-11 | เพิ่ม `.env` / `.env.example` ที่ root เป็นสารบัญรวม env, เพิ่มหัวข้อ Environment Variables และกฎซิงก์ env |
 | 2026-08-11 | Phase 2 — เพิ่ม `event-dedupe.ts`, `pending-evaluation.ts`, `moderator-action.ts`, `warning-service.ts`, `reconciliation.ts`, `modules/monitoring/`, `modules/settings/`, `jobs/{index,sweep,cooldown-queue,retention-job}.ts` และ model `GuildSettings`, `VoiceWarning`, `SystemAlert` |

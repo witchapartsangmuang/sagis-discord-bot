@@ -12,7 +12,7 @@ Node.js + TypeScript backend สำหรับ SAGIS-DISCORD-BOT ประก�
 ```bash
 bun i                  # postinstall รัน prisma generate ให้อัตโนมัติ
 cp .env.example .env   # แล้วเติม DATABASE_URL, DIRECT_URL, DISCORD_BOT_TOKEN
-bun run db:migrate     # สร้างตารางบน PostgreSQL
+bunx prisma migrate deploy   # สร้างตารางบน PostgreSQL (DB เปล่า)
 
 bun run dev       # API ที่ http://localhost:3001
 bun run dev:bot   # Bot process (คนละ terminal)
@@ -35,7 +35,7 @@ curl http://localhost:3001/health
 | `typecheck` | ตรวจ type อย่างเดียว ไม่ emit |
 | `lint` | ESLint (type-aware) |
 | `db:generate` | `prisma generate` |
-| `db:migrate` | `prisma migrate dev` — สร้าง migration ใหม่ |
+| `db:migrate` | `prisma migrate dev` — **ห้ามใช้กับ DB นี้** ดูขั้นตอนใน `../PROJECT_STRUCTURE.md` |
 | `db:deploy` | `prisma migrate deploy` — ใช้ตอน production |
 | `db:studio` | เปิด Prisma Studio |
 
@@ -43,7 +43,7 @@ curl http://localhost:3001/health
 
 ดูโครงสร้างเต็มและกฎการดูแลที่ `../PROJECT_STRUCTURE.md`
 
-## สถานะปัจจุบัน — Phase 1–3 เสร็จ
+## สถานะปัจจุบัน — Phase 1–4B เสร็จ
 
 **Phase 1 — Core Voice Guard**
 
@@ -78,7 +78,38 @@ curl http://localhost:3001/health
 - Audit log พร้อมตัวกรองและ cursor pagination
 - Stats, alert list และ configuration export
 
-ยังไม่มี: slash command, DM ตอน lock/unlock, temporary channel, queue, AI (Phase 4–6)
+**Phase 4A — Member Self-service**
+
+- Slash command `/status`, `/voice-rules`, `/my-voice-history`, `/appeal` — ตอบแบบ ephemeral ทุกคำสั่ง
+- ทุกคำสั่งใช้ `interaction.user.id` เป็นเป้าหมายเสมอ ไม่มีคำสั่งใดรับ user คนอื่นเป็น option
+- DM แจ้งตอนถูกระงับและตอนถูกปลด (DEC-04)
+
+**Phase 4B — Moderator Operations**
+
+- Slash command `/voice-status`, `/voice-unlock`, `/appeals`, `/appeal-review`
+- Appeal review — การยื่นคำร้องไม่ปลดล็อกเอง ต้องมีผู้ดูแลอนุมัติ
+- Scheduled Rules ทับค่ากฎตามวันและเวลา รองรับช่วงข้ามคืน
+- Progressive Cooldown ไล่ขั้นพร้อมเพดานและ reset policy
+
+**Phase 5 — เตรียมโครงไว้แล้ว ยังไม่เรียก OpenAI**
+
+- env 13 ตัวแบบ **fail closed** — `AI_ENABLED=false`, งบเป็น `0` (= ห้ามใช้ ไม่ใช่ไม่จำกัด),
+  `OPENAI_MODEL` ไม่มี default เพราะ DEC-AI-06 ต้องเลือกจากผลทดสอบเอง
+- `OPENAI_API_KEY` เป็น optional โดยเจตนา — FR-AI-05 กำหนดว่า rule engine ต้องทำงานได้
+  แม้ AI ล่มหรือยังไม่ตั้งค่า ถ้าตั้งเป็น required แล้วลืมใส่ bot จะ boot ไม่ขึ้นทั้งตัว
+- flag 2 ชั้นตาม FR-AI-14 — ระดับระบบ (`AI_ENABLED`) และระดับ server (`aiEnabled`)
+- `AIRequestLog` + `AIFeedback` พร้อม retention แยกจาก voice event (หัวข้อ 11)
+- `GET /ai/usage` บอกว่าเหลือต้องตั้งอะไร แทนที่จะขึ้นแค่ว่า AI ใช้ไม่ได้
+
+**ห้ามมี env ของ AI ที่เป็น `NEXT_PUBLIC_*`** — FR-AI-01 และ AC-AI-06 ห้าม key
+ปรากฏใน browser bundle, network response, client log, audit log หรือ prompt
+แม้แต่ชื่อ model ก็ต้องให้ frontend ถามผ่าน API (NFR-AI-06)
+
+ยังไม่มี: temporary channel, queue, AFK handling, รายงาน CSV (Phase 4C),
+endpoint ที่เรียก OpenAI จริง (Phase 5), Analytics (Phase 6)
+
+**Decision ที่ยังบล็อก Phase 5:** DEC-AI-01 ถึง DEC-AI-07 ยัง Pending ทั้งหมด
+ตัวที่ต้องตัดสินก่อนเขียนโค้ดคือ DEC-AI-05 (งบต่อเดือน) และ DEC-AI-06 (model หลัก/สำรอง)
 
 ## API Endpoints
 
@@ -92,6 +123,7 @@ curl http://localhost:3001/health
 | `GET` | `/api/guilds` | server ที่ผู้ใช้จัดการได้และ bot อยู่ |
 | `GET` | `/api/guilds/:guildId/channels` | voice channel + กฎ + permission health |
 | `GET` | `/api/guilds/:guildId/roles` | role list สำหรับเลือก exemption |
+| `GET` | `/api/guilds/:guildId/text-channels` | text channel สำหรับเลือก notification / AI prompt channel |
 | `GET`/`PATCH` | `/api/guilds/:guildId/settings` | ตั้งค่าระดับ server |
 | `GET` | `/api/guilds/:guildId/rules` | กฎทั้งหมด |
 | `PUT` | `/api/guilds/:guildId/rules/:channelId` | แก้กฎ (bump version + history) |
@@ -101,11 +133,16 @@ curl http://localhost:3001/health
 | `GET` | `/api/guilds/:guildId/cooldowns` | รายการตามสถานะ + เวลาคงเหลือ |
 | `GET` | `/api/guilds/:guildId/cooldowns/:id/evidence` | leave event ที่ใช้ตัดสิน |
 | `POST` | `/api/guilds/:guildId/cooldowns/:id/release` | manual unlock (ต้องมีเหตุผล) |
+| `GET`/`POST` | `/api/guilds/:guildId/appeals` | คำร้องขอปลดระงับ / พิจารณา |
+| `POST` | `/api/guilds/:guildId/appeals/:id/review` | อนุมัติหรือปฏิเสธคำร้อง (AC-06) |
+| `GET`/`POST` | `/api/guilds/:guildId/schedules` | Scheduled Rules ตามวันเวลา |
+| `DELETE` | `/api/guilds/:guildId/schedules/:id` | ลบช่วงเวลา |
 | `GET` | `/api/guilds/:guildId/audit` | audit log + ตัวกรอง |
 | `GET` | `/api/guilds/:guildId/audit/actions` | action ที่มีจริง สำหรับ dropdown |
 | `GET` | `/api/guilds/:guildId/stats` | ตัวเลขสรุป |
 | `GET` | `/api/guilds/:guildId/alerts` | SystemAlert |
 | `GET` | `/api/guilds/:guildId/export` | ส่งออกการตั้งค่าเป็น JSON |
+| `GET` | `/api/guilds/:guildId/ai/usage` | สถานะความพร้อมของ AI + ยอดใช้งบ/token |
 
 ## ทดสอบตาม Acceptance Criteria
 
@@ -127,6 +164,16 @@ COOLDOWN_SWEEP_INTERVAL_SECONDS=5
 | AC-07 | ก่อน lock ไม่มี override เลย (INHERIT) | หลัง unlock ต้องไม่มี override ค้าง ไม่ใช่กลายเป็น Allow |
 
 ดูสถานะจริงใน DB ด้วย `bun run db:studio` ที่ตาราง `VoiceLeaveEvent`, `VoiceCooldown`, `AuditLog`
+
+**บัญชีที่ใช้ทดสอบต้องไม่มี `Administrator` และต้องไม่ใช่เจ้าของ server** — ทั้งสองกลุ่มข้าม
+channel permission override ได้เสมอตาม BR-04 ระบบจะสร้าง cooldown และตั้ง Deny ให้ถูกต้อง
+แต่ Discord จะไม่บังคับใช้ ทำให้ดูเหมือนระบบพัง
+
+ถ้าอยากได้บัญชีที่เข้า Dashboard ได้และยังถูกบล็อกได้ ให้ role นั้นมีแค่ **Manage Server**
+ไม่ใช่ Administrator
+
+**`LEAVE_GRACE_MAX_FORGIVEN=1`** หมายถึงยกให้ครั้งแรกที่กลับเข้าห้องทันภายใน grace period
+การนับจึงเริ่มจากครั้งที่สอง ตั้งเป็น `0` ถ้าต้องการพฤติกรรมตรงตาม BR-02 เป๊ะ
 
 ## ตั้งค่า Discord Developer Portal
 

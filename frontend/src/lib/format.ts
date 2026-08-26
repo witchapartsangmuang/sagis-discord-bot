@@ -36,3 +36,28 @@ export function formatRelative(iso: string): string {
 
   return `${Math.round(hours / 24)} วันที่แล้ว`;
 }
+
+/**
+ * นับถอยหลังแบบความกว้างคงที่ เพื่อไม่ให้ตัวเลขกระตุกทุกวินาที
+ *
+ * รับ ISO string ของ `expiresAt` ไม่ใช่จำนวนวินาทีที่เหลือ เพราะการนับลด
+ * จากเลขก้อนเดียวจะเพี้ยนทันทีที่ browser พักแท็บแล้วหยุด timer ชั่วคราว
+ * การคำนวณจากเวลาสิ้นสุดทุก tick ทำให้กลับมาแล้วยังตรงเสมอ
+ */
+export function countdownFrom(expiresAtIso: string, now: number): {
+  seconds: number;
+  label: string;
+  expired: boolean;
+} {
+  const seconds = Math.max(0, Math.round((new Date(expiresAtIso).getTime() - now) / 1000));
+
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const rest = seconds % 60;
+
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const label =
+    hours > 0 ? `${hours}:${pad(minutes)}:${pad(rest)}` : `${pad(minutes)}:${pad(rest)}`;
+
+  return { seconds, label, expired: seconds === 0 };
+}

@@ -17,6 +17,16 @@ export type ManageableGuild = {
   icon: string | null;
   isOwner: boolean;
   isAdministrator: boolean;
+  /**
+   * มีสิทธิ์ Manage Server
+   *
+   * ส่งออกมาตรง ๆ แทนที่จะให้ frontend อนุมานจาก `!isOwner && !isAdministrator`
+   * เพราะการอนุมานแบบนั้นถูกเฉพาะตอนที่เงื่อนไขผ่าน guard มีสามทางเท่านั้น
+   * ถ้าวันหนึ่งเพิ่มทางที่สี่ ป้ายจะผิดเงียบ ๆ โดยไม่มีอะไรฟ้อง
+   *
+   * owner และ administrator จะเป็น true ด้วย — ให้ฝั่งแสดงผลเลือกตามลำดับความสำคัญ
+   */
+  isManager: boolean;
 };
 
 /**
@@ -100,8 +110,10 @@ export async function listManageableGuilds(userId: string): Promise<ManageableGu
       if (permissions === null) return null;
 
       const isAdministrator = hasPermission(permissions, PermissionFlagsBits.Administrator);
-      const canManage = isAdministrator || hasPermission(permissions, PermissionFlagsBits.ManageGuild);
-      if (!canManage) return null;
+      const isManager =
+        (permissions & PermissionFlagsBits.ManageGuild) === PermissionFlagsBits.ManageGuild;
+
+      if (!isAdministrator && !isManager) return null;
 
       return {
         id: guild.guildId,
@@ -109,6 +121,7 @@ export async function listManageableGuilds(userId: string): Promise<ManageableGu
         icon: guild.iconHash,
         isOwner: guild.ownerId === userId,
         isAdministrator,
+        isManager,
       } satisfies ManageableGuild;
     }),
   );

@@ -2,7 +2,11 @@ import { ChannelType, MessageFlags, SlashCommandBuilder } from 'discord.js';
 import { prisma } from '../../database/prisma.js';
 import { submitAppeal, listOwnAppeals } from '../../modules/appeals/appeal-service.js';
 import { findActiveCooldown } from '../../modules/voice-guard/cooldown-service.js';
-import { countLeavesSince, listLeavesSince, resolveWindowStart } from '../../modules/voice-guard/leave-tracker.js';
+import {
+  countCountableLeaves,
+  listActivitySince,
+  resolveWindowStart,
+} from '../../modules/voice-guard/activity-tracker.js';
 import { resolveRule } from '../../modules/voice-guard/rule-service.js';
 import { describeRule, formatSeconds, resolveTargetChannel } from './helpers.js';
 import type { CommandDefinition } from './types.js';
@@ -64,7 +68,7 @@ export const statusCommand: CommandDefinition = {
       }),
     ]);
 
-    const leaveCount = await countLeavesSince({ guildId, channelId: channel.id, userId, since });
+    const leaveCount = await countCountableLeaves({ guildId, channelId: channel.id, userId, since });
     const remaining = Math.max(0, rule.allowedLeaveCount - leaveCount);
 
     const lines = [`**สถานะของคุณในห้อง ${channel.name}**`, ''];
@@ -131,7 +135,7 @@ export const myVoiceHistoryCommand: CommandDefinition = {
   name: 'my-voice-history',
   data: new SlashCommandBuilder()
     .setName('my-voice-history')
-    .setDescription('ดูประวัติการออกจากห้องเสียงของคุณเอง')
+    .setDescription('ดูประวัติการเข้าและออกห้องเสียงของคุณเอง')
     .setDMPermission(false)
     .addChannelOption((option) =>
       option
@@ -155,17 +159,16 @@ export const myVoiceHistoryCommand: CommandDefinition = {
     const rule = await resolveRule(guildId, channel.id);
     const since = new Date(Date.now() - rule.windowSeconds * 1000);
 
-    const events = await listLeavesSince({
+    const events = await listActivitySince({
       guildId,
       channelId: channel.id,
       userId,
       since,
-      includeIgnored: true,
     });
 
     if (events.length === 0) {
       await interaction.reply({
-        content: `ไม่มีประวัติการออกจากห้อง ${channel.name} ในช่วง ${formatSeconds(rule.windowSeconds)} ที่ผ่านมา`,
+        content: `ไม่มีประวัติการเข้า–ออกห้อง ${channel.name} ในช่วง ${formatSeconds(rule.windowSeconds)} ที่ผ่านมา`,
         flags: MessageFlags.Ephemeral,
       });
       return;
@@ -174,24 +177,40 @@ export const myVoiceHistoryCommand: CommandDefinition = {
     // แสดงเหตุผลที่ไม่นับด้วย เพื่อให้สมาชิกเห็นว่าระบบไม่ได้นับทุกครั้งที่ออก
     const IGNORE_LABEL: Record<string, string> = {
       DUPLICATE_EVENT: 'ไม่นับ (เหตุการณ์ซ้ำ)',
-      GRACE_PERIOD_REJOIN: 'ไม่นับ (กลับเข้ามาทันที)',
+      // legacy — แสดงให้แถวเก่าที่บันทึกไว้ก่อนยกเลิก grace period
+      GRACE_PERIOD_REJOIN: 'ไม่นับ (ข้อมูลเก่า ก่อนยกเลิกช่วงผ่อนผัน)',
       MODERATOR_MOVE: 'ไม่นับ (ผู้ดูแลย้าย)',
       MODERATOR_DISCONNECT: 'ไม่นับ (ผู้ดูแลตัดออก)',
+      EXEMPT_MEMBER: 'ไม่นับ (คุณอยู่ในรายการยกเว้น)',
+      RULE_DISABLED: 'ไม่นับ (กฎของห้องนี้ปิดอยู่)',
+      MOVE_NOT_COUNTED: 'ไม่นับ (กฎไม่นับการย้ายห้อง)',
     };
 
+    const TYPE_LABEL: Record<string, string> = {
+      JOIN: 'เข้าห้อง',
+      LEAVE: 'ออกจากห้อง',
+      MOVE: 'ย้ายไปห้องอื่น',
+    };
+
+    // แยกให้ชัดว่าเหตุการณ์ทั้งหมดกี่ครั้ง และที่นับเข้าเกณฑ์จริงกี่ครั้ง
+    const countable = events.filter(
+      (event) => event.eventType !== 'JOIN' && event.ignoredAt === null,
+    ).length;
+
     const lines = events.slice(-20).map((event) => {
-      const stamp = `<t:${Math.floor(event.leftAt.getTime() / 1000)}:T>`;
+      const stamp = `<t:${Math.floor(event.occurredAt.getTime() / 1000)}:T>`;
+      const label = TYPE_LABEL[event.eventType] ?? event.eventType;
       const note = event.ignoredReason
         ? ` — ${IGNORE_LABEL[event.ignoredReason] ?? 'ไม่นับ'}`
-        : event.wasMove
-          ? ' — ย้ายไปห้องอื่น'
-          : '';
-      return `• ${stamp}${note}`;
+        : '';
+      return `• ${stamp} ${label}${note}`;
     });
 
     await interaction.reply({
       content: [
         `**ประวัติของคุณในห้อง ${channel.name}** (ช่วง ${formatSeconds(rule.windowSeconds)} ที่ผ่านมา)`,
+        `นับเข้าเกณฑ์ **${countable} ครั้ง** จากทั้งหมด ${events.length} เหตุการณ์`,
+        '',
         ...lines,
       ].join('\n'),
       flags: MessageFlags.Ephemeral,

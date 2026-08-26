@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useParams, usePathname } from "next/navigation";
 import type { ReactNode } from "react";
+import { SessionMenu } from "@/components/session-menu";
 
 const TABS = [
   { segment: "", label: "ภาพรวม" },
@@ -53,6 +54,11 @@ export default function GuildLayout({ children }: { children: ReactNode }) {
             </Link>
           );
         })}
+
+        {/* ดันไปขวาสุด เพื่อไม่ให้ปนกับ tab นำทาง */}
+        <div className="ml-auto">
+          <SessionMenu />
+        </div>
       </nav>
 
       {children}

@@ -35,12 +35,30 @@ enum ExemptionKind {
   ROLE
 }
 
-/// เหตุผลที่ leave event ถูกตัดออกจากการนับ (Phase 2)
+/// ประเภทเหตุการณ์ voice — บันทึกทุกประเภท แต่นับเฉพาะ LEAVE และ MOVE
+enum VoiceEventType {
+  JOIN
+  LEAVE
+  MOVE
+}
+
+/// เหตุผลที่เหตุการณ์ถูกตัดออกจากการนับ
+///
+/// การถูกตัดออกไม่ได้แปลว่าไม่บันทึก — แถวยังอยู่ครบเป็นประวัติ
+/// แค่ไม่ถูกนำไปคิดตามเกณฑ์ BR-02
 enum LeaveIgnoreReason {
   DUPLICATE_EVENT
+  /// legacy — ระบบไม่เขียนค่านี้อีกแล้วหลังยกเลิก grace period
+  /// คงไว้เพราะแถวเก่าใน DB ยังใช้ค่านี้ ถ้าลบออกจะอ่านแถวเดิมไม่ได้
   GRACE_PERIOD_REJOIN
   MODERATOR_MOVE
   MODERATOR_DISCONNECT
+  /// สมาชิกอยู่ในรายการยกเว้น (FR-BOT-07)
+  EXEMPT_MEMBER
+  /// กฎของห้องนั้นถูกปิดอยู่
+  RULE_DISABLED
+  /// กฎตั้งไม่ให้นับการย้ายห้อง
+  MOVE_NOT_COUNTED
 }
 
 enum WarningDelivery {
@@ -53,6 +71,17 @@ enum AlertSeverity {
   INFO
   WARNING
   CRITICAL
+}
+
+/// Phase 5 — ผลของการเรียก AI (FR-AI-12)
+enum AiRequestStatus {
+  SUCCESS
+  SCHEMA_REJECTED
+  RATE_LIMITED
+  BUDGET_EXCEEDED
+  UPSTREAM_ERROR
+  TIMEOUT
+  BLOCKED_BY_MODERATION
 }
 
 /// Phase 4A — สถานะคำร้องขอปลดระงับ
@@ -148,23 +177,36 @@ model ScheduledRule {
   @@index([guildId, channelId, dayOfWeek])
 }
 
-/// ประวัติการออกจากห้อง — ใช้เป็นหลักฐานนับ sliding window (BR-01)
-model VoiceLeaveEvent {
-  id        String   @id @default(cuid())
+/// ประวัติเหตุการณ์ voice ทั้งหมด — เข้า ออก และย้ายห้อง
+///
+/// ## แยก "บันทึก" ออกจาก "นับ" โดยเจตนา
+///
+/// ตารางนี้บันทึก **ทุกเหตุการณ์เสมอ** ไม่ว่าสมาชิกจะถูกยกเว้น กฎจะปิดอยู่
+/// หรือ moderator เป็นผู้ย้าย เพราะเป็นประวัติที่ผู้ดูแลต้องดูย้อนหลังได้
+///
+/// การตัดสินตามเกณฑ์ BR-02 ใช้เฉพาะแถวที่ `eventType` เป็น LEAVE หรือ MOVE
+/// และ `ignoredAt IS NULL` — เงื่อนไขนี้อยู่ที่ `countCountableLeaves()` ที่เดียว
+///
+/// เดิมชื่อ `VoiceLeaveEvent` และบันทึกแค่การออก ทำให้ประวัติของสมาชิกที่ถูก
+/// ยกเว้นว่างเปล่าทั้งหมด ซึ่งเป็นข้อมูลที่หายไปโดยไม่มีใครสังเกต
+model VoiceActivityEvent {
+  id        String         @id @default(cuid())
   guildId   String
   channelId String
   userId    String
+  eventType VoiceEventType @default(LEAVE)
   /// true เมื่อเหตุการณ์นี้มาจากการย้ายห้อง ไม่ใช่การออกจาก voice ทั้งหมด
-  wasMove   Boolean  @default(false)
-  leftAt    DateTime @default(now())
+  wasMove   Boolean        @default(false)
+  /// เวลาที่เหตุการณ์เกิด — ใช้ทั้งการเข้าและการออก
+  occurredAt DateTime      @default(now())
 
-  /// Phase 2 — event ที่ถูกตัดออกจากการนับ เก็บไว้เป็นหลักฐานแต่ไม่ลงโทษ
+  /// เหตุผลที่ไม่ถูกนำไปนับ — null = นับได้ (เฉพาะ LEAVE/MOVE)
   ignoredAt     DateTime?
   ignoredReason LeaveIgnoreReason?
 
   /// Composite index ตามข้อกำหนดหัวข้อ 8
-  @@index([guildId, channelId, userId, leftAt])
-  @@index([leftAt])
+  @@index([guildId, channelId, userId, occurredAt])
+  @@index([occurredAt])
 }
 
 /// สถานะการระงับสิทธิ์ Connect (BR-03, BR-05)
@@ -254,6 +296,22 @@ model GuildSettings {
   dmNotificationsEnabled  Boolean  @default(true)
   /// DEC-05 — อายุของ VoiceLeaveEvent ก่อนถูกลบ
   leaveEventRetentionDays Int      @default(60)
+  /// Phase 5 — channel เดียวต่อ guild ที่อนุญาตให้พิมพ์ prompt ถาม AI
+  ///
+  /// เป็นคอลัมน์เดี่ยวบนตารางที่ guildId เป็น primary key จึงบังคับ
+  /// "1 guild = 1 channel" ได้ด้วยโครงสร้าง ไม่ต้องพึ่งการตรวจใน code
+  aiPromptChannelId       String?
+  /// FR-AI-14 — flag ระดับ server แยกจาก flag ระดับระบบ (`AI_ENABLED`)
+  ///
+  /// แยกจาก `aiPromptChannelId` โดยเจตนา เพื่อให้ปิด AI ชั่วคราวได้
+  /// โดยไม่ต้องลบค่า channel ที่ตั้งไว้แล้วทิ้ง
+  aiEnabled               Boolean  @default(false)
+  /// DEC-AI-02 — role ที่ใช้ AI ได้ ว่าง = เฉพาะผู้ที่มี Manage Server ขึ้นไป
+  aiAllowedRoleIds        String[] @default([])
+  /// NFR-AI-03 — เพดาน request ต่อเดือนของ server นี้ null = ใช้ค่าของระบบ
+  aiMonthlyRequestLimit   Int?
+  /// §11 Privacy — retention ของ AI log ต้องแยกจาก voice event
+  aiLogRetentionDays      Int      @default(30)
   createdAt               DateTime @default(now())
   updatedAt               DateTime @updatedAt
 }
@@ -361,4 +419,60 @@ model RuleChangeHistory {
 
   @@index([guildId, createdAt])
   @@index([guildId, channelId, createdAt])
+}
+
+
+// ────────────────────────────────────────────────────────────
+// Phase 5 — AI Foundation (read-only)
+// ────────────────────────────────────────────────────────────
+
+/// FR-AI-12 — metadata ของทุกครั้งที่เรียก AI
+///
+/// **ห้ามเก็บ prompt หรือ response ฉบับเต็มในตารางนี้** (DEC-AI-04) และห้ามเก็บ
+/// secret ใด ๆ ถ้าจำเป็นต้องเก็บเพื่อ debug ต้องแยกตารางที่มี retention,
+/// redaction และสิทธิ์เข้าถึงของตัวเอง
+model AIRequestLog {
+  id          String @id @default(cuid())
+  guildId     String
+  actorUserId String
+  /// EXPLAIN_LOCK, SUMMARIZE, ASK, RECOMMEND_RULE
+  feature     String
+
+  /// NFR-AI-07 — ต้อง version ทั้ง prompt template และ output schema
+  /// เพื่อให้ audit ย้อนหลังและเขียน regression test ได้
+  promptVersion String
+  schemaVersion String
+  model         String
+
+  latencyMs    Int
+  inputTokens  Int @default(0)
+  outputTokens Int @default(0)
+  /// เก็บเป็น micro-USD (1 USD = 1_000_000) เพื่อรวมยอดด้วยจำนวนเต็ม
+  /// ไม่ให้ float คลาดเคลื่อนตอนคุมงบ
+  costMicroUsd Int @default(0)
+
+  status AiRequestStatus
+  /// id ของ record จริงที่ใช้เป็นหลักฐาน — AC-AI-02 ต้องอ้างอิงกลับได้
+  sourceRecordIds String[] @default([])
+  errorCode       String?
+
+  createdAt DateTime @default(now())
+
+  @@index([guildId, createdAt])
+  @@index([guildId, actorUserId, createdAt])
+  @@index([createdAt])
+}
+
+/// FR-AI-13 — ผู้ดูแลบอกได้ว่าคำตอบมีประโยชน์หรือไม่ถูกต้อง
+model AIFeedback {
+  id          String   @id @default(cuid())
+  requestId   String
+  guildId     String
+  actorUserId String
+  helpful     Boolean
+  note        String?
+  createdAt   DateTime @default(now())
+
+  @@index([guildId, createdAt])
+  @@index([requestId])
 }

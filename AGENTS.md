@@ -31,6 +31,26 @@
 
 ห้ามใส่ค่า secret จริงลงไฟล์ `.env.example` ใด ๆ (NFR-02)
 
+## กฎบังคับ 3 — Database Migration
+
+**ห้ามรัน `prisma migrate dev` กับฐานข้อมูลของโปรเจกต์นี้** — มันจะขอ reset และลบข้อมูลทั้งหมด
+
+DB ถูกสร้างด้วย `prisma db push` มาก่อนแล้วค่อย baseline ทีหลัง Prisma จึงต้องใช้
+shadow database เพื่อ replay migration ซึ่ง Neon ไม่ได้เปิดให้สร้างเอง
+
+เวลาแก้ `schema.prisma` ให้ทำตามนี้:
+
+1. เขียน `migration.sql` ด้วยมือแบบ **idempotent** (`ADD COLUMN IF NOT EXISTS`, `CREATE TABLE IF NOT EXISTS`)
+2. `bunx prisma db execute --file <path> --schema prisma/schema.prisma`
+3. `bunx prisma migrate resolve --applied <ชื่อ migration>`
+4. `bun run db:generate` (หยุด bot/api ก่อน ไม่งั้นติด EPERM ที่ query engine)
+5. `bunx prisma migrate status` เพื่อยืนยัน
+
+`0_init` เป็น baseline ที่แทน schema ทั้งก้อน — patch ที่ตามมาต้อง idempotent เสมอ
+เพราะบน DB เปล่า baseline จะรันก่อนแล้ว patch จะรันทับ
+
+รายละเอียดอยู่ในหัวข้อ "Migration" ของ `PROJECT_STRUCTURE.md`
+
 ## ข้อจำกัดโครงสร้าง
 
 ห้ามสร้าง `packages/contracts/`, `packages/ui/`, `infrastructure/` หรือใช้ workspace ใด ๆ — `backend/` และ `frontend/` install dependency แยกกัน backend เป็นเจ้าของ API contract

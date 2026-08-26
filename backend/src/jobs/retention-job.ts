@@ -3,6 +3,7 @@ import {
   DEFAULT_RETENTION_DAYS,
   listRetentionPolicies,
 } from '../modules/settings/guild-settings-service.js';
+import { env } from '../shared/env.js';
 import { logger } from '../shared/logger.js';
 
 const log = logger.child({ component: 'retention' });
@@ -15,10 +16,13 @@ export type RetentionReport = {
   leaveEventsDeleted: number;
   alertsDeleted: number;
   sessionsDeleted: number;
+  /** §11 Privacy — AI log ต้องมี retention แยกจาก voice event */
+  aiLogsDeleted: number;
+  aiFeedbackDeleted: number;
 };
 
 /**
- * DEC-05 — ลบ VoiceLeaveEvent ที่เกินอายุเก็บรักษา
+ * DEC-05 — ลบ VoiceActivityEvent ที่เกินอายุเก็บรักษา
  *
  * ค่าเริ่มต้น 60 วัน อยู่ในช่วง 30–90 วันที่ doc แนะนำ และผู้ดูแลตั้งค่าต่อ guild ได้
  * งานนี้ปลอดภัยต่อการรันซ้ำ เพราะเป็นการลบตามเงื่อนไขเวลาเท่านั้น
@@ -31,21 +35,58 @@ export async function runRetention(now = new Date()): Promise<RetentionReport> {
 
   for (const policy of policies) {
     const cutoff = new Date(now.getTime() - policy.leaveEventRetentionDays * DAY_MS);
-    const result = await prisma.voiceLeaveEvent.deleteMany({
-      where: { guildId: policy.guildId, leftAt: { lt: cutoff } },
+    const result = await prisma.voiceActivityEvent.deleteMany({
+      where: { guildId: policy.guildId, occurredAt: { lt: cutoff } },
     });
     leaveEventsDeleted += result.count;
   }
 
   // guild ที่ยังไม่เคยตั้งค่าเอง ใช้ค่าเริ่มต้นของระบบ
   const defaultCutoff = new Date(now.getTime() - DEFAULT_RETENTION_DAYS * DAY_MS);
-  const defaultResult = await prisma.voiceLeaveEvent.deleteMany({
+  const defaultResult = await prisma.voiceActivityEvent.deleteMany({
     where: {
-      leftAt: { lt: defaultCutoff },
+      occurredAt: { lt: defaultCutoff },
       ...(customGuildIds.length > 0 ? { guildId: { notIn: customGuildIds } } : {}),
     },
   });
   leaveEventsDeleted += defaultResult.count;
+
+  // §11 Privacy — AI log มี retention ของตัวเองต่อ guild
+  let aiLogsDeleted = 0;
+  let aiFeedbackDeleted = 0;
+
+  for (const policy of policies) {
+    const cutoff = new Date(now.getTime() - policy.aiLogRetentionDays * DAY_MS);
+
+    const [logs, feedback] = await Promise.all([
+      prisma.aIRequestLog.deleteMany({
+        where: { guildId: policy.guildId, createdAt: { lt: cutoff } },
+      }),
+      prisma.aIFeedback.deleteMany({
+        where: { guildId: policy.guildId, createdAt: { lt: cutoff } },
+      }),
+    ]);
+
+    aiLogsDeleted += logs.count;
+    aiFeedbackDeleted += feedback.count;
+  }
+
+  // guild ที่ยังไม่เคยตั้งค่าเอง ใช้ค่าจาก env
+  const defaultAiCutoff = new Date(now.getTime() - env.AI_LOG_RETENTION_DAYS * DAY_MS);
+  const defaultAiScope =
+    customGuildIds.length > 0 ? { guildId: { notIn: customGuildIds } } : {};
+
+  const [defaultLogs, defaultFeedback] = await Promise.all([
+    prisma.aIRequestLog.deleteMany({
+      where: { createdAt: { lt: defaultAiCutoff }, ...defaultAiScope },
+    }),
+    prisma.aIFeedback.deleteMany({
+      where: { createdAt: { lt: defaultAiCutoff }, ...defaultAiScope },
+    }),
+  ]);
+
+  aiLogsDeleted += defaultLogs.count;
+  aiFeedbackDeleted += defaultFeedback.count;
 
   const alertCutoff = new Date(now.getTime() - RESOLVED_ALERT_RETENTION_DAYS * DAY_MS);
   const alerts = await prisma.systemAlert.deleteMany({
@@ -60,6 +101,8 @@ export async function runRetention(now = new Date()): Promise<RetentionReport> {
     leaveEventsDeleted,
     alertsDeleted: alerts.count,
     sessionsDeleted: sessions.count,
+    aiLogsDeleted,
+    aiFeedbackDeleted,
   };
 
   log.info(report, 'retention run complete');

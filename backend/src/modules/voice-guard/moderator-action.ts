@@ -55,7 +55,12 @@ export async function detectModeratorAction(
       if (!executorId || executorId === userId) continue;
 
       if (destinationChannelId) {
-        const movedTo = entry.extra?.channel?.id;
+        // extra ของ MemberDisconnect ไม่มี channel จึงต้อง narrow ก่อนอ่าน
+        const extra: unknown = entry.extra;
+        const movedTo =
+          extra !== null && typeof extra === 'object' && 'channel' in extra
+            ? (extra as { channel?: { id?: string } }).channel?.id
+            : undefined;
         if (movedTo && movedTo !== destinationChannelId) continue;
         return { kind: 'MOVE', executorId };
       }

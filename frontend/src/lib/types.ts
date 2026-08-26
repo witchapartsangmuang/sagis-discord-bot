@@ -18,6 +18,8 @@ export type ManageableGuild = {
   icon: string | null;
   isOwner: boolean;
   isAdministrator: boolean;
+  /** มีสิทธิ์ Manage Server — owner กับ administrator จะเป็น true ด้วย */
+  isManager: boolean;
 };
 
 export type RuleValues = {
@@ -46,6 +48,19 @@ export type VoiceChannelRow = {
 
 export type CooldownStatus = "ACTIVE" | "EXPIRED" | "MANUALLY_RELEASED" | "FAILED";
 
+export type UserDisplay = {
+  id: string;
+  displayName: string;
+  avatarUrl: string | null;
+  /** false = ออกจาก server ไปแล้ว แต่ยังมีประวัติค้างอยู่ */
+  inGuild: boolean;
+};
+
+export type ChannelDisplay = {
+  id: string;
+  name: string;
+};
+
 export type Cooldown = {
   id: string;
   guildId: string;
@@ -63,6 +78,8 @@ export type Cooldown = {
   ruleVersion: number;
   unlockAttempts: number;
   remainingSeconds: number;
+  user: UserDisplay;
+  channel: ChannelDisplay;
 };
 
 export type Exemption = {
@@ -122,4 +139,50 @@ export type GuildSettings = {
   warningEnabled: boolean;
   dmNotificationsEnabled: boolean;
   leaveEventRetentionDays: number;
+  /** 1 guild ตั้งได้ 1 channel เท่านั้น */
+  aiPromptChannelId: string | null;
+  /** FR-AI-14 — flag ระดับ server แยกจาก flag ระดับระบบ */
+  aiEnabled: boolean;
+  /** ว่าง = เฉพาะผู้ที่มี Manage Server ขึ้นไป */
+  aiAllowedRoleIds: string[];
+  /** null = ใช้เพดานของระบบ */
+  aiMonthlyRequestLimit: number | null;
+  aiLogRetentionDays: number;
+};
+
+export type UsageWindow = {
+  requests: number;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+};
+
+export type AiUsageResponse = {
+  availability: {
+    available: boolean;
+    blockers: string[];
+    /** true = ติดที่ระดับระบบ ผู้ดูแล server แก้เองไม่ได้ */
+    systemLevel: boolean;
+  };
+  usage: {
+    today: UsageWindow;
+    month: UsageWindow;
+    limits: {
+      dailyBudgetUsd: number;
+      monthlyBudgetUsd: number;
+      perUserHourly: number;
+      perGuildDaily: number;
+      monthlyRequestLimit: number | null;
+    };
+    exhausted: boolean;
+    reasons: string[];
+  };
+  featuresImplemented: string[];
+};
+
+export type TextChannelRow = {
+  channelId: string;
+  name: string;
+  type: number;
+  parentId: string | null;
 };

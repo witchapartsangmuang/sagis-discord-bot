@@ -1,5 +1,5 @@
 import { Queue, Worker } from 'bullmq';
-import IORedis from 'ioredis';
+import { Redis } from 'ioredis';
 import type { Client } from 'discord.js';
 import { env } from '../shared/env.js';
 import { logger } from '../shared/logger.js';
@@ -30,8 +30,8 @@ const RETENTION_INTERVAL_MS = 6 * 60 * 60 * 1000;
  */
 export function startQueueRunner(client: Client, redisUrl: string): JobRunnerHandle {
   // BullMQ ต้องการ maxRetriesPerRequest: null และแยก connection ของ queue กับ worker
-  const queueConnection = new IORedis(redisUrl, { maxRetriesPerRequest: null });
-  const workerConnection = new IORedis(redisUrl, { maxRetriesPerRequest: null });
+  const queueConnection = new Redis(redisUrl, { maxRetriesPerRequest: null });
+  const workerConnection = new Redis(redisUrl, { maxRetriesPerRequest: null });
 
   const queue = new Queue(QUEUE_NAME, { connection: queueConnection });
 

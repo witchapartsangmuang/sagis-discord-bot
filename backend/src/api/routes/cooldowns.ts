@@ -1,7 +1,11 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { prisma } from '../../database/prisma.js';
-import { listLeavesSince } from '../../modules/voice-guard/leave-tracker.js';
+import {
+  resolveChannelNames,
+  resolveUserDisplays,
+} from '../../modules/discord/display-names.js';
+import { listActivitySince } from '../../modules/voice-guard/activity-tracker.js';
 import { manualUnlock } from '../../modules/voice-guard/manual-unlock.js';
 import { resolveRule } from '../../modules/voice-guard/rule-service.js';
 import { parse, snowflakeRegex } from '../lib/validate.js';
@@ -41,6 +45,16 @@ export const cooldownRoutes: FastifyPluginAsync = async (app) => {
 
     const now = Date.now();
 
+    // FR-WEB-05 — ผู้ดูแลต้องอ่านออกว่าใครและห้องไหน ไม่ใช่เลข snowflake
+    // resolve ทั้งสองอย่างขนานกัน และมี cache อยู่ในชั้น display-names แล้ว
+    const [channelNames, userDisplays] = await Promise.all([
+      resolveChannelNames(params.guildId),
+      resolveUserDisplays(
+        params.guildId,
+        cooldowns.map((cooldown) => cooldown.userId),
+      ),
+    ]);
+
     return reply.send({
       cooldowns: cooldowns.map((cooldown) => ({
         ...cooldown,
@@ -48,6 +62,16 @@ export const cooldownRoutes: FastifyPluginAsync = async (app) => {
           cooldown.status === 'ACTIVE'
             ? Math.max(0, Math.round((cooldown.expiresAt.getTime() - now) / 1000))
             : 0,
+        user: userDisplays.get(cooldown.userId) ?? {
+          id: cooldown.userId,
+          displayName: `ผู้ใช้ ${cooldown.userId}`,
+          avatarUrl: null,
+          inGuild: false,
+        },
+        channel: {
+          id: cooldown.channelId,
+          name: channelNames.get(cooldown.channelId) ?? `ห้องที่ถูกลบแล้ว (${cooldown.channelId})`,
+        },
       })),
     });
   });
@@ -74,12 +98,12 @@ export const cooldownRoutes: FastifyPluginAsync = async (app) => {
     const windowStart = new Date(cooldown.lockedAt.getTime() - rule.windowSeconds * 1000);
 
     const [events, warnings] = await Promise.all([
-      listLeavesSince({
+      // แสดงทุกเหตุการณ์รวมที่ไม่ถูกนับ เพื่อให้เห็นภาพว่าเกิดอะไรขึ้นจริง
+      listActivitySince({
         guildId: cooldown.guildId,
         channelId: cooldown.channelId,
         userId: cooldown.userId,
         since: windowStart,
-        includeIgnored: true,
       }),
       prisma.voiceWarning.findMany({
         where: {
@@ -94,9 +118,9 @@ export const cooldownRoutes: FastifyPluginAsync = async (app) => {
 
     return reply.send({
       cooldown,
-      ruleAtDecision: { version: cooldown.ruleVersion, ...rule },
+      ruleAtDecision: { ...rule, version: cooldown.ruleVersion },
       windowStart,
-      leaveEvents: events,
+      activityEvents: events,
       warnings,
     });
   });

@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { prisma } from '../../database/prisma.js';
+import { AuditAction, recordAudit } from '../../modules/audit/audit-service.js';
 import { listManageableGuilds } from '../../modules/auth/authorization-service.js';
 import {
   computeBotChannelCapability,
@@ -9,6 +10,7 @@ import {
   getGuildChannels,
   getGuildMember,
   getGuildRoles,
+  TEXT_CHANNEL_TYPES,
   VOICE_CHANNEL_TYPES,
   type DiscordUser,
 } from '../../modules/discord/discord-rest.js';
@@ -28,6 +30,14 @@ const settingsPatch = z.object({
   warningEnabled: z.boolean().optional(),
   dmNotificationsEnabled: z.boolean().optional(),
   leaveEventRetentionDays: z.number().int().min(1).max(365).optional(),
+  /** 1 guild ตั้งได้ 1 channel เท่านั้น */
+  aiPromptChannelId: z.string().regex(snowflakeRegex).nullable().optional(),
+  /** FR-AI-14 — flag ระดับ server */
+  aiEnabled: z.boolean().optional(),
+  /** DEC-AI-02 — ว่าง = เฉพาะผู้ที่มี Manage Server ขึ้นไป */
+  aiAllowedRoleIds: z.array(z.string().regex(snowflakeRegex)).max(20).optional(),
+  aiMonthlyRequestLimit: z.number().int().min(0).max(1_000_000).nullable().optional(),
+  aiLogRetentionDays: z.number().int().min(1).max(365).optional(),
 });
 
 /** bot user id ไม่เปลี่ยนตลอดอายุ process จึงถามครั้งเดียวพอ */
@@ -101,6 +111,32 @@ export const guildRoutes: FastifyPluginAsync = async (app) => {
     return reply.send({ channels: voiceChannels });
   });
 
+  /**
+   * Text channel ของ guild — ใช้เติม dropdown ของ notification channel
+   * และ AI prompt channel เพื่อไม่ให้ผู้ดูแลต้องคัดลอก snowflake มาวางเอง
+   */
+  app.get('/api/guilds/:guildId/text-channels', async (request, reply) => {
+    const params = parse(guildParams, request.params, reply);
+    if (!params) return reply;
+
+    const user = await requireGuildAccess(request, reply, params.guildId);
+    if (!user) return reply;
+
+    const channels = await getGuildChannels(params.guildId);
+
+    return reply.send({
+      channels: channels
+        .filter((channel) => TEXT_CHANNEL_TYPES.has(channel.type))
+        .sort((a, b) => a.position - b.position)
+        .map((channel) => ({
+          channelId: channel.id,
+          name: channel.name,
+          type: channel.type,
+          parentId: channel.parent_id,
+        })),
+    });
+  });
+
   app.get('/api/guilds/:guildId/roles', async (request, reply) => {
     const params = parse(guildParams, request.params, reply);
     if (!params) return reply;
@@ -138,7 +174,61 @@ export const guildRoutes: FastifyPluginAsync = async (app) => {
     const body = parse(settingsPatch, request.body, reply);
     if (!body) return reply;
 
-    return reply.send(await upsertGuildSettings(params.guildId, body));
+    /**
+     * FR-AUTH-02 — ห้ามเชื่อ channel id ที่ client ส่งมา
+     *
+     * ถ้าไม่ตรวจ ผู้ดูแล server A จะตั้งให้ bot ไปโพสต์หรือรับ prompt ที่ channel
+     * ของ server B ได้ ซึ่งเป็นทั้งช่องรบกวนและช่องรั่วข้อมูลข้าม guild (AC-AI-04)
+     */
+    const channelFields = (['notificationChannelId', 'aiPromptChannelId'] as const).filter(
+      (field) => typeof body[field] === 'string',
+    );
+
+    if (channelFields.length > 0) {
+      const channels = await getGuildChannels(params.guildId);
+      const textChannels = new Map(
+        channels
+          .filter((channel) => TEXT_CHANNEL_TYPES.has(channel.type))
+          .map((channel) => [channel.id, channel.name]),
+      );
+
+      for (const field of channelFields) {
+        if (!textChannels.has(body[field] as string)) {
+          return reply.code(400).send({
+            error: 'invalid_channel',
+            message: `${field} ต้องเป็น text channel ที่อยู่ใน server นี้`,
+          });
+        }
+      }
+    }
+
+    // role ที่ส่งมาต้องมีอยู่ใน guild นี้จริง ด้วยเหตุผลเดียวกับ channel
+    if (body.aiAllowedRoleIds && body.aiAllowedRoleIds.length > 0) {
+      const roles = await getGuildRoles(params.guildId);
+      const known = new Set(roles.map((role) => role.id));
+      const unknown = body.aiAllowedRoleIds.filter((roleId) => !known.has(roleId));
+
+      if (unknown.length > 0) {
+        return reply.code(400).send({
+          error: 'invalid_role',
+          message: `role ไม่อยู่ใน server นี้: ${unknown.join(', ')}`,
+        });
+      }
+    }
+
+    const saved = await upsertGuildSettings(params.guildId, body);
+
+    await recordAudit({
+      guildId: params.guildId,
+      actorUserId: user.discordUserId,
+      action: AuditAction.SettingsChanged,
+      result: 'SUCCESS',
+      detail: Object.entries(body)
+        .map(([key, value]) => `${key}=${String(value)}`)
+        .join(' '),
+    });
+
+    return reply.send(saved);
   });
 
   /** Phase 3 item 10 — Dashboard Statistics ขั้นพื้นฐาน */
@@ -159,8 +249,17 @@ export const guildRoutes: FastifyPluginAsync = async (app) => {
         prisma.voiceCooldown.count({ where: { guildId, status: 'ACTIVE' } }),
         prisma.voiceCooldown.count({ where: { guildId, lockedAt: { gte: since24h } } }),
         prisma.voiceCooldown.count({ where: { guildId, lockedAt: { gte: since7d } } }),
-        prisma.voiceLeaveEvent.count({ where: { guildId, leftAt: { gte: since24h }, ignoredAt: null } }),
-        prisma.voiceLeaveEvent.count({ where: { guildId, leftAt: { gte: since24h }, ignoredAt: { not: null } } }),
+        prisma.voiceActivityEvent.count({
+          where: {
+            guildId,
+            occurredAt: { gte: since24h },
+            eventType: { in: ['LEAVE', 'MOVE'] },
+            ignoredAt: null,
+          },
+        }),
+        prisma.voiceActivityEvent.count({
+          where: { guildId, occurredAt: { gte: since24h }, ignoredAt: { not: null } },
+        }),
         prisma.systemAlert.count({ where: { guildId, resolvedAt: null } }),
         prisma.voiceCooldown.groupBy({
           by: ['channelId'],

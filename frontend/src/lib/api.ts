@@ -18,13 +18,23 @@ export class ApiError extends Error {
  * `credentials: "include"` จำเป็นเพราะ Dashboard กับ API อยู่คนละ origin
  */
 export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers);
+
+  /**
+   * ใส่ `Content-Type: application/json` เฉพาะเมื่อมี body จริง
+   *
+   * Fastify ปฏิเสธ request ที่ประกาศ content-type เป็น json แต่ body ว่าง
+   * ด้วย `FST_ERR_CTP_EMPTY_JSON_BODY` — เกิดกับทุก DELETE และ POST ที่ไม่ส่ง body
+   * เช่น ลบรายการยกเว้น และปุ่มออกจากระบบ
+   */
+  if (init?.body !== undefined && init.body !== null && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+
   const response = await fetch(`${API_BASE}${path}`, {
     ...init,
     credentials: "include",
-    headers: {
-      "Content-Type": "application/json",
-      ...init?.headers,
-    },
+    headers,
   });
 
   if (response.status === 204) return undefined as T;
