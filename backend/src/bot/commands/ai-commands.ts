@@ -1,0 +1,254 @@
+import { MessageFlags, SlashCommandBuilder } from 'discord.js';
+import type { GuildMember } from 'discord.js';
+import { askAi, askWeb } from '../../ai/services/ask-service.js';
+import { effectiveModels } from '../../ai/config.js';
+import { getGuildSettings } from '../../modules/settings/guild-settings-service.js';
+import { isModerator } from './helpers.js';
+import type { CommandDefinition } from './types.js';
+
+/**
+ * Phase 5/6 — `/ai` ถามข้อมูลของ server ด้วยภาษาธรรมชาติ (FR-AI-08)
+ *
+ * ## ตอบแบบ ephemeral เสมอ
+ *
+ * คำตอบอาจมีข้อมูลการลงโทษของสมาชิกคนอื่น ถ้าตอบสาธารณะใน channel ที่สมาชิก
+ * ทั่วไปอ่านได้ จะขัด Gate ของ Phase 4 ที่ระบุว่าสมาชิกเห็นเฉพาะข้อมูลของตนเอง
+ *
+ * ## ใช้ได้ทุกห้อง
+ *
+ * เดิมจำกัดให้ถามได้ห้องเดียวตาม `aiPromptChannelId` แต่ข้อจำกัดนั้นไม่ได้กันอะไร
+ * เลยเพราะคำตอบเป็น ephemeral — คนอื่นไม่เห็นทั้งคำตอบและบรรทัด "used /ai"
+ * เหลือแค่ความยุ่งยากให้ผู้ดูแลต้องเลือกห้องก่อนจึงใช้งานได้
+ */
+
+const MAX_DISCORD_MESSAGE = 1900;
+
+/**
+ * DEC-AI-02 — ใครใช้ AI ได้
+ *
+ * `aiAllowedRoleIds` ว่าง = เฉพาะผู้ที่มี Manage Server ขึ้นไป ถ้ามีรายการ role
+ * ให้ใช้ role นั้นเป็นเกณฑ์ แต่ผู้ที่มี Manage Server ยังใช้ได้อยู่เสมอ
+ * เพราะเป็นคนที่ตั้งค่านี้เองและต้องทดสอบได้
+ */
+function canUseAi(interaction: { member: unknown }, allowedRoleIds: string[]): boolean {
+    const member = interaction.member as GuildMember | null;
+
+    if (allowedRoleIds.length === 0) return false;
+    if (!member || !('roles' in member)) return false;
+
+    return allowedRoleIds.some((roleId) => member.roles.cache.has(roleId));
+}
+
+/**
+ * เรนเดอร์คำตอบโหมดเว็บ
+ *
+ * `fellBack` = ผู้ใช้ไม่ได้ขอค้นเว็บ แต่ข้อมูลใน DB ตอบไม่ได้ ระบบจึงค้นต่อให้
+ * ต้องบอกให้เห็น ไม่ใช่แอบทำ เพราะคำถามถูกส่งออกไปยัง search provider จริง
+ *
+ * ## ทำไมต้องบอกว่าหลักฐานมาจากไหน
+ *
+ * ข้อมูลจากเว็บกับข้อมูลจากฐานข้อมูลตรวจย้อนได้ไม่เท่ากัน ผู้ดูแลต้องเห็น
+ * ความต่างนี้ก่อนจะเอาคำตอบไปใช้ตัดสินใจ
+ */
+function renderWebAnswer(
+    web: Extract<Awaited<ReturnType<typeof askWeb>>, { ok: true }>,
+    fellBack: boolean,
+): string {
+    const header = fellBack
+        ? '\ud83c\udf10 **ข้อมูลใน server ตอบไม่ได้ จึงค้นเว็บเพิ่มให้**'
+        : web.citedRecordIds.length > 0
+            ? '\ud83c\udf10 **ใช้ทั้งข้อมูลจากเว็บและข้อมูลของ server นี้**'
+            : '\ud83c\udf10 **คำตอบจากข้อมูลบนเว็บ** — ไม่ได้อ้างข้อมูลของ server นี้';
+
+    const lines = [header, '', web.answer];
+
+    if (!web.confident) {
+        lines.push('', '\u26a0\ufe0f ข้อมูลไม่พอจะยืนยันคำตอบนี้');
+    }
+
+    if (web.sources.length > 0) {
+        lines.push('', '**แหล่งที่มา**');
+        for (const source of web.sources) {
+            lines.push(`\u2022 [${source.title.slice(0, 70)}](<${source.url}>)`);
+        }
+    }
+
+    if (web.limitations) {
+        lines.push(`-# ข้อจำกัด: ${web.limitations}`);
+    }
+
+    lines.push(
+        `-# ${web.model} \u00b7 ${web.latencyMs} ms \u00b7 ค้นมา ${web.retrieved} แหล่ง` +
+            ` \u00b7 อ้าง ${web.sources.length} เว็บ / ${web.citedRecordIds.length} รายการใน DB`,
+    );
+
+    return lines.join('\n').slice(0, MAX_DISCORD_MESSAGE);
+}
+
+export const aiCommand: CommandDefinition = {
+    name: 'ai',
+    data: new SlashCommandBuilder()
+        .setName('ai')
+        .setDescription('ถาม AI เกี่ยวกับข้อมูล voice ของ server นี้ (ตอบเฉพาะคุณเห็น)')
+        .setDMPermission(false)
+        .addStringOption((option) =>
+            option
+                .setName('question')
+                .setDescription('พิมพ์คำถามได้อิสระ เช่น "ตอนนี้ใครถูกระงับอยู่บ้าง"')
+                .setRequired(true)
+                .setMaxLength(500),
+        )
+        .addStringOption((option) =>
+            option
+                .setName('model')
+                .setDescription('เลือก model (ไม่ระบุ = ค่าเริ่มต้นที่ผู้ดูแลตั้งไว้)')
+                .setAutocomplete(true),
+        )
+        .addBooleanOption((option) =>
+            option
+                .setName('web')
+                .setDescription('ค้นข้อมูลบนเว็บมาประกอบคำตอบด้วย'),
+        )
+        .toJSON(),
+
+    /**
+     * ตัวเลือก model มาจาก `aiAllowedModels` ของ guild นั้น จึงใช้ autocomplete
+     * ไม่ใช่ `addChoices()` — choices เป็นค่าคงที่ตอน register แต่ `registerCommands`
+     * ลงทะเบียนชุดเดียวให้ทุก guild จะใส่ค่าเฉพาะ guild ไว้ล่วงหน้าไม่ได้
+     */
+    autocomplete: async ({ interaction, guildId }) => {
+        const settings = await getGuildSettings(guildId);
+        const typed = interaction.options.getFocused().toLowerCase();
+
+        const choices = effectiveModels(settings)
+            .filter((model) => model.toLowerCase().includes(typed))
+            .slice(0, 25)
+            .map((model) => ({ name: model, value: model }));
+
+        await interaction.respond(choices);
+    },
+
+    handler: async ({ interaction, guildId }) => {
+        const settings = await getGuildSettings(guildId);
+
+        if (!isModerator(interaction) && !canUseAi(interaction, settings.aiAllowedRoleIds)) {
+            await interaction.reply({
+                content:
+                    settings.aiAllowedRoleIds.length === 0
+                        ? 'คำสั่งนี้ใช้ได้เฉพาะผู้ที่มีสิทธิ์ Manage Server'
+                        : 'คุณไม่มี role ที่ผู้ดูแลอนุญาตให้ใช้ AI',
+                flags: MessageFlags.Ephemeral,
+            });
+            return;
+        }
+
+        // Discord ให้เวลาตอบ 3 วินาที แต่การเรียก AI ใช้เวลามากกว่านั้น
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
+        const question = interaction.options.getString('question', true);
+        const requestedModel = interaction.options.getString('model');
+
+        /**
+         * ทั้งสองโหมดต้องใช้ชื่อห้องและ role
+         *
+         * โหมดเว็บก็ป้อนข้อมูลของ server ไปด้วย เพื่อตอบคำถามที่ต้องใช้ทั้งสองแหล่ง
+         * ในครั้งเดียว ต่างจากรุ่นแรกที่โหมดเว็บมองข้อมูล server ไม่เห็นเลย
+         */
+        const guild = interaction.guild;
+        const channelNames = new Map<string, string>();
+        const roleNames = new Map<string, string>();
+
+        if (guild) {
+            for (const [id, channel] of guild.channels.cache) channelNames.set(id, channel.name);
+            for (const [id, role] of guild.roles.cache) roleNames.set(id, role.name);
+        }
+
+        if (interaction.options.getBoolean('web') === true) {
+            const web = await askWeb({
+                guildId,
+                actorUserId: interaction.user.id,
+                question,
+                requestedModel,
+                channelNames,
+                roleNames,
+                includeServerFacts: true,
+            });
+
+            if (!web.ok) {
+                const lines = [`\u26a0\ufe0f ${web.reason}`];
+                if (web.blockers?.length) {
+                    lines.push('', ...web.blockers.map((blocker) => `\u2022 ${blocker}`));
+                }
+                await interaction.editReply({ content: lines.join('\n').slice(0, MAX_DISCORD_MESSAGE) });
+                return;
+            }
+
+            await interaction.editReply({ content: renderWebAnswer(web, false) });
+            return;
+        }
+
+        const result = await askAi({
+            guildId,
+            actorUserId: interaction.user.id,
+            question,
+            requestedModel,
+            channelNames,
+            roleNames,
+        });
+
+        if (!result.ok) {
+            const lines = [`⚠️ ${result.reason}`];
+            if (result.blockers?.length) {
+                lines.push('', ...result.blockers.map((blocker) => `• ${blocker}`));
+            }
+            await interaction.editReply({ content: lines.join('\n').slice(0, MAX_DISCORD_MESSAGE) });
+            return;
+        }
+
+        /**
+         * ข้อมูลใน DB ตอบไม่ได้ → ค้นเว็บต่อให้ ถ้าผู้ดูแลเปิดไว้
+         *
+         * เปิดจากหน้า AI ของ Dashboard ไม่ใช่ค่าเริ่มต้น เพราะการค้นเว็บส่งคำถาม
+         * ออกไปยัง search provider ซึ่งเป็นปลายทางเพิ่มที่ §11 กำหนดให้ผู้ดูแล
+         * ต้องรู้ตัว และกินโควตา Tavily ที่มีเพดานต่อวันของทั้งระบบ
+         *
+         * ยอมรับผลของ fallback เฉพาะเมื่อมันมั่นใจ — ถ้าเว็บก็ตอบไม่ได้ ให้แสดง
+         * คำตอบเดิมที่บอกตรง ๆ ว่าไม่มีข้อมูล ดีกว่าเปลี่ยนไปเป็นคำตอบลอย ๆ จากเว็บ
+         */
+        if (!result.confident && settings.aiWebFallback) {
+            const web = await askWeb({
+                guildId,
+                actorUserId: interaction.user.id,
+                question,
+                requestedModel,
+                channelNames,
+                roleNames,
+                includeServerFacts: true,
+            });
+
+            if (web.ok && web.confident) {
+                await interaction.editReply({ content: renderWebAnswer(web, true) });
+                return;
+            }
+        }
+
+        const lines = [result.answer];
+
+        // FR-AI-11 — ต้องเห็นชัดว่าคำตอบนี้ข้อมูลไม่พอ ไม่ใช่กลบไว้
+        if (!result.confident) {
+            lines.push('', '⚠️ ข้อมูลไม่พอจะยืนยันคำตอบนี้');
+        }
+
+        if (result.limitations) {
+            lines.push(`-# ข้อจำกัด: ${result.limitations}`);
+        }
+
+        lines.push(
+            `-# ${result.model} · ${result.latencyMs} ms · อ้างอิง ${result.citedRecordIds.length} รายการ`,
+        );
+
+        await interaction.editReply({ content: lines.join('\n').slice(0, MAX_DISCORD_MESSAGE) });
+    },
+};
+
+export const aiCommands: CommandDefinition[] = [aiCommand];

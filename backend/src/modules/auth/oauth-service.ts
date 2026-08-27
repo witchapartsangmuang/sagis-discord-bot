@@ -20,22 +20,22 @@ const DISCORD_ME_URL = 'https://discord.com/api/v10/users/@me';
 const OAUTH_SCOPE = 'identify';
 
 export function createOAuthState(): string {
-  return randomBytes(32).toString('base64url');
+    return randomBytes(32).toString('base64url');
 }
 
 export function buildAuthorizeUrl(state: string): string {
-  const { clientId, redirectUri } = requireOAuthConfig();
+    const { clientId, redirectUri } = requireOAuthConfig();
 
-  const params = new URLSearchParams({
-    client_id: clientId,
-    redirect_uri: redirectUri,
-    response_type: 'code',
-    scope: OAUTH_SCOPE,
-    state,
-    prompt: 'none',
-  });
+    const params = new URLSearchParams({
+        client_id: clientId,
+        redirect_uri: redirectUri,
+        response_type: 'code',
+        scope: OAUTH_SCOPE,
+        state,
+        prompt: 'none',
+    });
 
-  return `${DISCORD_AUTHORIZE_URL}?${params.toString()}`;
+    return `${DISCORD_AUTHORIZE_URL}?${params.toString()}`;
 }
 
 /**
@@ -45,41 +45,41 @@ export function buildAuthorizeUrl(state: string): string {
  * ข้อมูลตัวตนกลับไป จึงไม่มีทางเผลอเก็บ credential ของผู้ใช้ลง DB หรือ log
  */
 export async function exchangeCodeForIdentity(code: string): Promise<DiscordUser> {
-  const { clientId, clientSecret, redirectUri } = requireOAuthConfig();
+    const { clientId, clientSecret, redirectUri } = requireOAuthConfig();
 
-  const tokenResponse = await fetch(DISCORD_TOKEN_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      client_id: clientId,
-      client_secret: clientSecret,
-      grant_type: 'authorization_code',
-      code,
-      redirect_uri: redirectUri,
-    }),
-  });
+    const tokenResponse = await fetch(DISCORD_TOKEN_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+            client_id: clientId,
+            client_secret: clientSecret,
+            grant_type: 'authorization_code',
+            code,
+            redirect_uri: redirectUri,
+        }),
+    });
 
-  if (!tokenResponse.ok) {
-    const text = await tokenResponse.text().catch(() => '');
-    throw new Error(`แลก OAuth code ไม่สำเร็จ: ${tokenResponse.status} ${text.slice(0, 200)}`);
-  }
+    if (!tokenResponse.ok) {
+        const text = await tokenResponse.text().catch(() => '');
+        throw new Error(`แลก OAuth code ไม่สำเร็จ: ${tokenResponse.status} ${text.slice(0, 200)}`);
+    }
 
-  const token = (await tokenResponse.json()) as { access_token?: string };
-  if (!token.access_token) {
-    throw new Error('Discord ไม่ได้คืน access_token');
-  }
+    const token = (await tokenResponse.json()) as { access_token?: string };
+    if (!token.access_token) {
+        throw new Error('Discord ไม่ได้คืน access_token');
+    }
 
-  const userResponse = await fetch(DISCORD_ME_URL, {
-    headers: { Authorization: `Bearer ${token.access_token}` },
-  });
+    const userResponse = await fetch(DISCORD_ME_URL, {
+        headers: { Authorization: `Bearer ${token.access_token}` },
+    });
 
-  if (!userResponse.ok) {
-    throw new Error(`อ่านข้อมูลผู้ใช้จาก Discord ไม่สำเร็จ: ${userResponse.status}`);
-  }
+    if (!userResponse.ok) {
+        throw new Error(`อ่านข้อมูลผู้ใช้จาก Discord ไม่สำเร็จ: ${userResponse.status}`);
+    }
 
-  return (await userResponse.json()) as DiscordUser;
+    return (await userResponse.json()) as DiscordUser;
 }
 
 export function dashboardUrl(path = ''): string {
-  return `${env.DASHBOARD_ORIGIN.replace(/\/$/, '')}${path}`;
+    return `${env.DASHBOARD_ORIGIN.replace(/\/$/, '')}${path}`;
 }

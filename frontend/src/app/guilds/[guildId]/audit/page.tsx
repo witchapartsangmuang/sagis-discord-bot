@@ -1,94 +1,139 @@
 "use client";
 
 import { useParams } from "next/navigation";
-import { useState } from "react";
-import { Badge, Card, Empty, ErrorBox, inputClass, Spinner } from "@/components/ui";
+import { Suspense } from "react";
+import { FilterBar, useUrlFilters } from "@/components/filter-bar";
+import { Badge, Card, Empty, ErrorBox, Field, inputClass, Spinner } from "@/components/ui";
 import { useApi } from "@/hooks/use-api";
-import { formatDateTime } from "@/lib/format";
+import { formatDateTime, formatRelative } from "@/lib/format";
 import type { AuditEntry } from "@/lib/types";
 
-export default function AuditPage() {
-  const { guildId } = useParams<{ guildId: string }>();
-  const [action, setAction] = useState("");
-  const [result, setResult] = useState("");
+/**
+ * FR-WEB-07 — Audit Log พร้อมตัวกรอง
+ *
+ * ## จัดองค์ประกอบเหมือนหน้า Prompt History
+ *
+ * ทั้งสองหน้าเป็นรายการเหตุการณ์ย้อนหลังที่ต้องค้นและกรองตามช่วงเวลาเหมือนกัน
+ * จึงใช้ `FilterBar` ตัวเดียวกันวางเป็นการ์ดเหนือรายการ แล้วรายการอยู่การ์ดล่าง
+ * ตัวกรองเฉพาะหน้า (action, result) วางต่อในกริดเดียวกันเพื่อให้แนวตรงกัน
+ */
 
-  const actions = useApi<{ actions: { action: string; count: number }[] }>(
-    `/api/guilds/${guildId}/audit/actions`,
-  );
+/** ตัวกรองเฉพาะหน้านี้ ต้องอยู่ใน URL ด้วยเหมือน q/from/to */
+const EXTRA_KEYS = ["action", "result"];
 
-  const query = new URLSearchParams({ limit: "100" });
-  if (action) query.set("action", action);
-  if (result) query.set("result", result);
+function AuditContent() {
+    const { guildId } = useParams<{ guildId: string }>();
+    const { filters, setFilters, apiQuery } = useUrlFilters(EXTRA_KEYS);
 
-  const audit = useApi<{ entries: AuditEntry[]; nextCursor: string | null }>(
-    `/api/guilds/${guildId}/audit?${query.toString()}`,
-  );
+    const actions = useApi<{ actions: { action: string; count: number }[] }>(
+        `/api/guilds/${guildId}/audit/actions`,
+    );
 
-  return (
-    <Card
-      title="Audit Log"
-      description="บันทึกการระงับ ปลดระงับ แก้กฎ และข้อผิดพลาด"
-      actions={
-        <div className="flex gap-2">
-          <select
-            value={action}
-            onChange={(event) => setAction(event.target.value)}
-            className={`${inputClass} mt-0 w-auto`}
-          >
-            <option value="">ทุก action</option>
-            {actions.data?.actions.map((row) => (
-              <option key={row.action} value={row.action}>
-                {row.action} ({row.count})
-              </option>
-            ))}
-          </select>
+    const audit = useApi<{ entries: AuditEntry[]; nextCursor: string | null }>(
+        `/api/guilds/${guildId}/audit?limit=100&${apiQuery}`,
+    );
 
-          <select
-            value={result}
-            onChange={(event) => setResult(event.target.value)}
-            className={`${inputClass} mt-0 w-auto`}
-          >
-            <option value="">ทุกผลลัพธ์</option>
-            <option value="SUCCESS">สำเร็จ</option>
-            <option value="FAILED">ล้มเหลว</option>
-          </select>
+    const entries = audit.data?.entries ?? [];
+
+    return (
+        <div className="space-y-4">
+            <FilterBar
+                filters={filters}
+                onChange={setFilters}
+                placeholder="action, detail, user id or channel id…"
+            >
+                <Field label="Action">
+                    <select
+                        value={filters.extra.action ?? ""}
+                        onChange={(event) =>
+                            setFilters({ extra: { action: event.target.value } })
+                        }
+                        className={inputClass}
+                    >
+                        <option value="">All actions</option>
+                        {actions.data?.actions.map((row) => (
+                            <option key={row.action} value={row.action}>
+                                {row.action} ({row.count})
+                            </option>
+                        ))}
+                    </select>
+                </Field>
+
+                <Field label="Result">
+                    <select
+                        value={filters.extra.result ?? ""}
+                        onChange={(event) =>
+                            setFilters({ extra: { result: event.target.value } })
+                        }
+                        className={inputClass}
+                    >
+                        <option value="">All results</option>
+                        <option value="SUCCESS">Success</option>
+                        <option value="FAILED">Failed</option>
+                    </select>
+                </Field>
+            </FilterBar>
+
+            <Card
+                title="Audit Log"
+                description="Locks, releases, rule changes, and errors"
+            >
+                {audit.loading && <Spinner />}
+                {audit.error && <ErrorBox message={audit.error.message} />}
+
+                {!audit.loading && entries.length === 0 && (
+                    <Empty>No entry matches these filters</Empty>
+                )}
+
+                <ul className="divide-y divide-line">
+                    {entries.map((entry) => (
+                        <li key={entry.id} className="py-3 text-sm">
+                            <div className="flex flex-wrap items-center gap-3">
+                                <Badge tone={entry.result === "SUCCESS" ? "success" : "danger"}>
+                                    {entry.action}
+                                </Badge>
+
+                                {entry.result === "FAILED" && <Badge tone="danger">FAILED</Badge>}
+
+                                <span className="ml-auto whitespace-nowrap text-xs text-faint">
+                                    {formatRelative(entry.createdAt)}
+                                </span>
+                            </div>
+
+                            {entry.detail && (
+                                <p className="mt-1 break-words text-xs text-muted">{entry.detail}</p>
+                            )}
+
+                            {/*
+                              id ยังเป็น mono เพราะเป็นเลขที่ต้องคัดลอกไปใช้ต่อ และหนึ่งแถว
+                              มีได้ถึงสามตัว การใส่ชื่อทั้งหมดจะทำให้แถวยาวจนอ่านไม่ไหว
+                            */}
+                            <p className="mt-1 font-mono text-[10px] text-faint">
+                                {entry.targetUserId && `target ${entry.targetUserId}  `}
+                                {entry.actorUserId && `actor ${entry.actorUserId}  `}
+                                {entry.channelId && `channel ${entry.channelId}  `}
+                                {formatDateTime(entry.createdAt)}
+                            </p>
+                        </li>
+                    ))}
+                </ul>
+
+                {entries.length > 0 && (
+                    <p className="mt-4 text-xs text-faint">
+                        {entries.length} shown (newest first, max 100)
+                        {audit.data?.nextCursor && " — narrow the filters to see older entries"}
+                    </p>
+                )}
+            </Card>
         </div>
-      }
-    >
-      {audit.loading && <Spinner />}
-      {audit.error && <ErrorBox message={audit.error.message} />}
-      {audit.data?.entries.length === 0 && <Empty>ไม่มีรายการตามตัวกรองนี้</Empty>}
+    );
+}
 
-      <div className="overflow-x-auto">
-        <table className="w-full text-left text-sm">
-          <tbody className="divide-y divide-black/10 dark:divide-white/10">
-            {audit.data?.entries.map((entry) => (
-              <tr key={entry.id} className="align-top">
-                <td className="whitespace-nowrap py-3 pr-4 text-xs text-black/50 dark:text-white/50">
-                  {formatDateTime(entry.createdAt)}
-                </td>
-                <td className="py-3 pr-4">
-                  <Badge tone={entry.result === "SUCCESS" ? "success" : "danger"}>
-                    {entry.action}
-                  </Badge>
-                </td>
-                <td className="py-3 pr-4 font-mono text-xs">
-                  {entry.targetUserId && <div>target {entry.targetUserId}</div>}
-                  {entry.actorUserId && <div>actor {entry.actorUserId}</div>}
-                  {entry.channelId && <div>ห้อง {entry.channelId}</div>}
-                </td>
-                <td className="py-3 text-xs text-black/60 dark:text-white/60">{entry.detail}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-
-      {audit.data?.nextCursor && (
-        <p className="mt-4 text-xs text-black/50 dark:text-white/50">
-          แสดง 100 รายการล่าสุด — ใช้ตัวกรองเพื่อดูรายการเก่ากว่านี้
-        </p>
-      )}
-    </Card>
-  );
+/** `useSearchParams` ต้องอยู่ใต้ Suspense เหมือนหน้า login และ Prompt History */
+export default function AuditPage() {
+    return (
+        <Suspense fallback={<Spinner />}>
+            <AuditContent />
+        </Suspense>
+    );
 }

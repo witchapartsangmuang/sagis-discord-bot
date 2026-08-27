@@ -13,7 +13,7 @@ import { registerVoiceStateUpdate } from './events/voice-state-update.js';
 const log = logger.child({ component: 'bot' });
 
 export type BotHandle = {
-  stop: () => Promise<void>;
+    stop: () => Promise<void>;
 };
 
 /**
@@ -24,54 +24,54 @@ export type BotHandle = {
  * ส่ง member และ role มาให้แล้ว
  */
 export async function startBot(): Promise<BotHandle> {
-  const token = env.DISCORD_BOT_TOKEN;
-  if (!token) {
-    throw new Error('DISCORD_BOT_TOKEN ยังไม่ได้ตั้งค่า — เพิ่มลงใน backend/.env.local ก่อนรัน bot');
-  }
+    const token = env.DISCORD_BOT_TOKEN;
+    if (!token) {
+        throw new Error('DISCORD_BOT_TOKEN ยังไม่ได้ตั้งค่า — เพิ่มลงใน backend/.env.local ก่อนรัน bot');
+    }
 
-  const client = new Client({
-    intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates],
-  });
-
-  registerVoiceStateUpdate(client);
-  registerInteractionCreate(client);
-  registerGatewayMonitoring(client);
-
-  // ลงทะเบียนก่อน login เพื่อไม่พลาด GuildCreate/GuildDelete ระหว่าง reconnect
-  const guildRegistry = registerGuildLifecycleEvents(client);
-
-  const ready = new Promise<void>((resolve) => {
-    client.once(Events.ClientReady, (readyClient) => {
-      log.info(
-        { user: readyClient.user.tag, guilds: readyClient.guilds.cache.size },
-        'discord gateway ready',
-      );
-      resolve();
+    const client = new Client({
+        intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates],
     });
-  });
 
-  await client.login(token);
-  await ready;
+    registerVoiceStateUpdate(client);
+    registerInteractionCreate(client);
+    registerGatewayMonitoring(client);
 
-  // เติมข้อมูล snapshot จาก Gateway หลัง ready เพื่อรองรับ restart และ event ที่หาย
-  await syncBotGuilds(client);
+    // ลงทะเบียนก่อน login เพื่อไม่พลาด GuildCreate/GuildDelete ระหว่าง reconnect
+    const guildRegistry = registerGuildLifecycleEvents(client);
 
-  // Phase 4 — ลงทะเบียน slash command หลัง ready เพราะต้องใช้ client.application
-  await registerCommands(client);
+    const ready = new Promise<void>((resolve) => {
+        client.once(Events.ClientReady, (readyClient) => {
+            log.info(
+                { user: readyClient.user.tag, guilds: readyClient.guilds.cache.size },
+                'discord gateway ready',
+            );
+            resolve();
+        });
+    });
 
-  // Phase 2 item 3 / AC-05 — ปรับสถานะจริงให้ตรงกับ DB ก่อนเริ่มรับงานปกติ
-  await reconcileCooldowns(client);
+    await client.login(token);
+    await ready;
 
-  const jobs: JobRunnerHandle = await startBackgroundJobs(client);
+    // เติมข้อมูล snapshot จาก Gateway หลัง ready เพื่อรองรับ restart และ event ที่หาย
+    await syncBotGuilds(client);
 
-  return {
-    stop: async () => {
-      guildRegistry.stop();
-      await jobs.stop();
-      await client.destroy();
-      await disconnectPrisma();
-    },
-  };
+    // Phase 4 — ลงทะเบียน slash command หลัง ready เพราะต้องใช้ client.application
+    await registerCommands(client);
+
+    // Phase 2 item 3 / AC-05 — ปรับสถานะจริงให้ตรงกับ DB ก่อนเริ่มรับงานปกติ
+    await reconcileCooldowns(client);
+
+    const jobs: JobRunnerHandle = await startBackgroundJobs(client);
+
+    return {
+        stop: async () => {
+            guildRegistry.stop();
+            await jobs.stop();
+            await client.destroy();
+            await disconnectPrisma();
+        },
+    };
 }
 
 /**
@@ -81,40 +81,40 @@ export async function startBot(): Promise<BotHandle> {
  * ช่วงเวลานั้นกฎไม่ได้ถูกบังคับใช้ ไม่ใช่ว่าไม่มีใครทำผิด
  */
 function registerGatewayMonitoring(client: Client): void {
-  client.on(Events.Error, (error) => {
-    log.error({ err: error }, 'discord client error');
-  });
-
-  client.on(Events.Warn, (message) => {
-    log.warn({ message }, 'discord client warning');
-  });
-
-  client.on(Events.ShardError, (error, shardId) => {
-    log.error({ err: error, shardId }, 'shard error');
-  });
-
-  client.on(Events.ShardDisconnect, (event, shardId) => {
-    log.error({ shardId, code: event.code }, 'gateway disconnected');
-    void raiseAlert({
-      kind: AlertKind.GatewayDisconnected,
-      severity: 'CRITICAL',
-      message: 'Bot หลุดจาก Discord Gateway — ระหว่างนี้ระบบไม่เห็นเหตุการณ์ voice',
-      detail: `shard=${shardId} code=${event.code}`,
+    client.on(Events.Error, (error) => {
+        log.error({ err: error }, 'discord client error');
     });
-  });
 
-  client.on(Events.ShardReconnecting, (shardId) => {
-    log.warn({ shardId }, 'gateway reconnecting');
-  });
-
-  client.on(Events.ShardResume, (shardId, replayedEvents) => {
-    log.info({ shardId, replayedEvents }, 'gateway resumed');
-    void resolveAlerts(AlertKind.GatewayDisconnected);
-    void raiseAlert({
-      kind: AlertKind.GatewayReconnected,
-      severity: 'INFO',
-      message: 'Bot กลับมาเชื่อมต่อ Discord Gateway แล้ว',
-      detail: `shard=${shardId} replayedEvents=${replayedEvents}`,
+    client.on(Events.Warn, (message) => {
+        log.warn({ message }, 'discord client warning');
     });
-  });
+
+    client.on(Events.ShardError, (error, shardId) => {
+        log.error({ err: error, shardId }, 'shard error');
+    });
+
+    client.on(Events.ShardDisconnect, (event, shardId) => {
+        log.error({ shardId, code: event.code }, 'gateway disconnected');
+        void raiseAlert({
+            kind: AlertKind.GatewayDisconnected,
+            severity: 'CRITICAL',
+            message: 'Bot หลุดจาก Discord Gateway — ระหว่างนี้ระบบไม่เห็นเหตุการณ์ voice',
+            detail: `shard=${shardId} code=${event.code}`,
+        });
+    });
+
+    client.on(Events.ShardReconnecting, (shardId) => {
+        log.warn({ shardId }, 'gateway reconnecting');
+    });
+
+    client.on(Events.ShardResume, (shardId, replayedEvents) => {
+        log.info({ shardId, replayedEvents }, 'gateway resumed');
+        void resolveAlerts(AlertKind.GatewayDisconnected);
+        void raiseAlert({
+            kind: AlertKind.GatewayReconnected,
+            severity: 'INFO',
+            message: 'Bot กลับมาเชื่อมต่อ Discord Gateway แล้ว',
+            detail: `shard=${shardId} replayedEvents=${replayedEvents}`,
+        });
+    });
 }

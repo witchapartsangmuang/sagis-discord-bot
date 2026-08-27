@@ -14,9 +14,9 @@ const seenAt = new Map<string, number>();
 const MAX_ENTRIES = 5_000;
 
 function prune(now: number, windowMs: number): void {
-  for (const [key, timestamp] of seenAt) {
-    if (now - timestamp > windowMs) seenAt.delete(key);
-  }
+    for (const [key, timestamp] of seenAt) {
+        if (now - timestamp > windowMs) seenAt.delete(key);
+    }
 }
 
 /**
@@ -24,18 +24,18 @@ function prune(now: number, windowMs: number): void {
  * และบันทึกเวลาที่เห็นล่าสุดไว้เสมอ
  */
 export function isDuplicateEvent(key: string, now = Date.now()): boolean {
-  const windowMs = env.DUPLICATE_EVENT_WINDOW_MS;
-  if (windowMs === 0) return false;
+    const windowMs = env.DUPLICATE_EVENT_WINDOW_MS;
+    if (windowMs === 0) return false;
 
-  if (seenAt.size > MAX_ENTRIES) prune(now, windowMs);
+    if (seenAt.size > MAX_ENTRIES) prune(now, windowMs);
 
-  const previous = seenAt.get(key);
-  seenAt.set(key, now);
+    const previous = seenAt.get(key);
+    seenAt.set(key, now);
 
-  return previous !== undefined && now - previous <= windowMs;
+    return previous !== undefined && now - previous <= windowMs;
 }
 
 /** ใช้ในเทสต์เพื่อให้แต่ละเคสเริ่มจากสถานะว่าง */
 export function resetDedupeCache(): void {
-  seenAt.clear();
+    seenAt.clear();
 }

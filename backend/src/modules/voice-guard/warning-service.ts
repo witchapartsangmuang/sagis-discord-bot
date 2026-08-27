@@ -10,14 +10,14 @@ const log = logger.child({ component: 'warning' });
 const WARNING_COOLDOWN_MS = 60_000;
 
 export type WarningInput = {
-  member: GuildMember;
-  guildId: string;
-  channelId: string;
-  channelName: string;
-  leaveCount: number;
-  threshold: number;
-  windowSeconds: number;
-  cooldownSeconds: number;
+    member: GuildMember;
+    guildId: string;
+    channelId: string;
+    channelName: string;
+    leaveCount: number;
+    threshold: number;
+    windowSeconds: number;
+    cooldownSeconds: number;
 };
 
 /**
@@ -30,74 +30,74 @@ export type WarningInput = {
  * และต้องไม่ขัดขวางการบังคับใช้กฎ
  */
 export async function sendProgressiveWarning(input: WarningInput): Promise<void> {
-  if (!env.PROGRESSIVE_WARNING_ENABLED) return;
+    if (!env.PROGRESSIVE_WARNING_ENABLED) return;
 
-  const settings = await getGuildSettings(input.guildId);
-  if (!settings.warningEnabled) return;
+    const settings = await getGuildSettings(input.guildId);
+    if (!settings.warningEnabled) return;
 
-  const recent = await prisma.voiceWarning.findFirst({
-    where: {
-      guildId: input.guildId,
-      channelId: input.channelId,
-      userId: input.member.id,
-      createdAt: { gte: new Date(Date.now() - WARNING_COOLDOWN_MS) },
-    },
-    select: { id: true },
-  });
-
-  if (recent) return;
-
-  const minutes = Math.round(input.cooldownSeconds / 60);
-  const windowMinutes = Math.round(input.windowSeconds / 60);
-  const message =
-    `⚠️ คุณออกจากห้อง **${input.channelName}** ครบ ${input.leaveCount} ครั้ง ` +
-    `ในช่วง ${windowMinutes} นาทีที่ผ่านมา\n` +
-    `ถ้าออกอีกครั้ง จะถูกระงับสิทธิ์เข้าห้องนี้เป็นเวลา ${minutes} นาที`;
-
-  let delivery: 'DIRECT_MESSAGE' | 'NOTIFICATION_CHANNEL' | 'NOT_DELIVERED' = 'NOT_DELIVERED';
-
-  if (settings.dmNotificationsEnabled) {
-    try {
-      await input.member.send(message);
-      delivery = 'DIRECT_MESSAGE';
-    } catch {
-      // ผู้ใช้ปิด DM จาก server — เป็นเรื่องปกติ ไม่ใช่ error ของระบบ
-      log.debug({ userId: input.member.id }, 'cannot DM member, falling back');
-    }
-  }
-
-  if (delivery === 'NOT_DELIVERED' && settings.notificationChannelId) {
-    try {
-      const channel = await input.member.guild.channels
-        .fetch(settings.notificationChannelId)
-        .catch(() => null);
-
-      if (channel?.isTextBased() && channel.isSendable()) {
-        await channel.send(`<@${input.member.id}> ${message}`);
-        delivery = 'NOTIFICATION_CHANNEL';
-      }
-    } catch (error) {
-      log.warn({ err: error, guildId: input.guildId }, 'failed to post warning to channel');
-    }
-  }
-
-  try {
-    await prisma.voiceWarning.create({
-      data: {
-        guildId: input.guildId,
-        channelId: input.channelId,
-        userId: input.member.id,
-        leaveCount: input.leaveCount,
-        threshold: input.threshold,
-        delivery,
-      },
+    const recent = await prisma.voiceWarning.findFirst({
+        where: {
+            guildId: input.guildId,
+            channelId: input.channelId,
+            userId: input.member.id,
+            createdAt: { gte: new Date(Date.now() - WARNING_COOLDOWN_MS) },
+        },
+        select: { id: true },
     });
-  } catch (error) {
-    log.error({ err: error }, 'failed to record warning');
-  }
 
-  log.info(
-    { guildId: input.guildId, channelId: input.channelId, userId: input.member.id, delivery },
-    'progressive warning sent',
-  );
+    if (recent) return;
+
+    const minutes = Math.round(input.cooldownSeconds / 60);
+    const windowMinutes = Math.round(input.windowSeconds / 60);
+    const message =
+        `⚠️ คุณออกจากห้อง **${input.channelName}** ครบ ${input.leaveCount} ครั้ง ` +
+        `ในช่วง ${windowMinutes} นาทีที่ผ่านมา\n` +
+        `ถ้าออกอีกครั้ง จะถูกระงับสิทธิ์เข้าห้องนี้เป็นเวลา ${minutes} นาที`;
+
+    let delivery: 'DIRECT_MESSAGE' | 'NOTIFICATION_CHANNEL' | 'NOT_DELIVERED' = 'NOT_DELIVERED';
+
+    if (settings.dmNotificationsEnabled) {
+        try {
+            await input.member.send(message);
+            delivery = 'DIRECT_MESSAGE';
+        } catch {
+            // ผู้ใช้ปิด DM จาก server — เป็นเรื่องปกติ ไม่ใช่ error ของระบบ
+            log.debug({ userId: input.member.id }, 'cannot DM member, falling back');
+        }
+    }
+
+    if (delivery === 'NOT_DELIVERED' && settings.notificationChannelId) {
+        try {
+            const channel = await input.member.guild.channels
+                .fetch(settings.notificationChannelId)
+                .catch(() => null);
+
+            if (channel?.isTextBased() && channel.isSendable()) {
+                await channel.send(`<@${input.member.id}> ${message}`);
+                delivery = 'NOTIFICATION_CHANNEL';
+            }
+        } catch (error) {
+            log.warn({ err: error, guildId: input.guildId }, 'failed to post warning to channel');
+        }
+    }
+
+    try {
+        await prisma.voiceWarning.create({
+            data: {
+                guildId: input.guildId,
+                channelId: input.channelId,
+                userId: input.member.id,
+                leaveCount: input.leaveCount,
+                threshold: input.threshold,
+                delivery,
+            },
+        });
+    } catch (error) {
+        log.error({ err: error }, 'failed to record warning');
+    }
+
+    log.info(
+        { guildId: input.guildId, channelId: input.channelId, userId: input.member.id, delivery },
+        'progressive warning sent',
+    );
 }

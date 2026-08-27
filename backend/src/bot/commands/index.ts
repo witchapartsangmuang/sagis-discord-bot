@@ -1,13 +1,18 @@
 import type { Client } from 'discord.js';
 import { env } from '../../shared/env.js';
 import { logger } from '../../shared/logger.js';
+import { aiCommands } from './ai-commands.js';
 import { memberCommands } from './member-commands.js';
 import { moderatorCommands } from './moderator-commands.js';
 import type { CommandDefinition } from './types.js';
 
 const log = logger.child({ component: 'commands' });
 
-export const commands: CommandDefinition[] = [...memberCommands, ...moderatorCommands];
+export const commands: CommandDefinition[] = [
+    ...memberCommands,
+    ...moderatorCommands,
+    ...aiCommands,
+];
 
 export const commandMap = new Map(commands.map((command) => [command.name, command]));
 
@@ -21,25 +26,25 @@ export const commandMap = new Map(commands.map((command) => [command.name, comma
  * และคำสั่งที่ถูกลบออกจากโค้ดจะหายจาก Discord ตามไปเอง ไม่ค้างเป็นซาก
  */
 export async function registerCommands(client: Client): Promise<void> {
-  const application = client.application;
-  if (!application) {
-    log.error('client.application ไม่พร้อม ข้ามการลงทะเบียน command');
-    return;
-  }
-
-  const body = commands.map((command) => command.data);
-
-  try {
-    if (env.DEV_GUILD_ID) {
-      await application.commands.set(body, env.DEV_GUILD_ID);
-      log.info({ count: body.length, guildId: env.DEV_GUILD_ID }, 'registered guild commands');
-      return;
+    const application = client.application;
+    if (!application) {
+        log.error('client.application ไม่พร้อม ข้ามการลงทะเบียน command');
+        return;
     }
 
-    await application.commands.set(body);
-    log.info({ count: body.length }, 'registered global commands');
-  } catch (error) {
-    // ลงคำสั่งไม่ได้ต้องไม่ทำให้ bot หยุดบังคับใช้กฎ ซึ่งเป็นหน้าที่หลัก
-    log.error({ err: error }, 'failed to register slash commands');
-  }
+    const body = commands.map((command) => command.data);
+
+    try {
+        if (env.DEV_GUILD_ID) {
+            await application.commands.set(body, env.DEV_GUILD_ID);
+            log.info({ count: body.length, guildId: env.DEV_GUILD_ID }, 'registered guild commands');
+            return;
+        }
+
+        await application.commands.set(body);
+        log.info({ count: body.length }, 'registered global commands');
+    } catch (error) {
+        // ลงคำสั่งไม่ได้ต้องไม่ทำให้ bot หยุดบังคับใช้กฎ ซึ่งเป็นหน้าที่หลัก
+        log.error({ err: error }, 'failed to register slash commands');
+    }
 }

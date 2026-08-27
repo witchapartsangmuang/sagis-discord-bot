@@ -13,12 +13,12 @@ Bun + TypeScript backend สำหรับ SAGIS-DISCORD-BOT ประกอบ
 ของ Prisma รันบน Bun ทั้งหมด (ดู [Runtime](#runtime))
 
 ```bash
-bun i                        # postinstall รัน prisma generate ให้อัตโนมัติ
-cp .env.example .env.local   # แล้วเติม DATABASE_URL, DIRECT_URL, DISCORD_BOT_TOKEN
-bunx prisma migrate deploy   # สร้างตารางบน PostgreSQL (DB เปล่า)
+bun i                                                # postinstall รัน prisma generate ให้อัตโนมัติ
+cp .env.example .env.local     # แล้วเติม DATABASE_URL, DIRECT_URL, DISCORD_BOT_TOKEN
+bunx prisma migrate deploy     # สร้างตารางบน PostgreSQL (DB เปล่า)
 
-bun run dev       # API ที่ http://localhost:3001
-bun run dev:bot   # Bot process (คนละ terminal)
+bun run dev             # API ที่ http://localhost:3001
+bun run dev:bot     # Bot process (คนละ terminal)
 ```
 
 ตรวจว่า API ขึ้นแล้ว:
@@ -114,9 +114,9 @@ env มาจาก `.env.local` ที่ Bun โหลดจาก cwd ให�
 **Phase 5 — เตรียมโครงไว้แล้ว ยังไม่เรียก OpenAI**
 
 - env 13 ตัวแบบ **fail closed** — `AI_ENABLED=false`, งบเป็น `0` (= ห้ามใช้ ไม่ใช่ไม่จำกัด),
-  `OPENAI_MODEL` ไม่มี default เพราะ DEC-AI-06 ต้องเลือกจากผลทดสอบเอง
+    `OPENAI_MODEL` ไม่มี default เพราะ DEC-AI-06 ต้องเลือกจากผลทดสอบเอง
 - `OPENAI_API_KEY` เป็น optional โดยเจตนา — FR-AI-05 กำหนดว่า rule engine ต้องทำงานได้
-  แม้ AI ล่มหรือยังไม่ตั้งค่า ถ้าตั้งเป็น required แล้วลืมใส่ bot จะ boot ไม่ขึ้นทั้งตัว
+    แม้ AI ล่มหรือยังไม่ตั้งค่า ถ้าตั้งเป็น required แล้วลืมใส่ bot จะ boot ไม่ขึ้นทั้งตัว
 - flag 2 ชั้นตาม FR-AI-14 — ระดับระบบ (`AI_ENABLED`) และระดับ server (`aiEnabled`)
 - `AIRequestLog` + `AIFeedback` พร้อม retention แยกจาก voice event (หัวข้อ 11)
 - `GET /ai/usage` บอกว่าเหลือต้องตั้งอะไร แทนที่จะขึ้นแค่ว่า AI ใช้ไม่ได้

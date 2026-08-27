@@ -1,32 +1,32 @@
 {
-  "name": "sagis-discord-bot",
-  "version": "0.1.0",
-  "private": true,
-  "description": "SAGIS-DISCORD-BOT — root scripts สำหรับรัน backend และ frontend พร้อมกัน",
-  "scripts": {
-    "dev": "concurrently -k -n api,bot,web -c blue,magenta,cyan \"bun run dev:api\" \"bun run dev:bot\" \"bun run dev:web\"",
-    "dev:api": "cd backend && bun run dev",
-    "dev:bot": "cd backend && bun run dev:bot",
-    "dev:web": "cd frontend && bun run dev",
+    "name": "sagis-discord-bot",
+    "version": "0.1.0",
+    "private": true,
+    "description": "SAGIS-DISCORD-BOT — root scripts สำหรับรัน backend และ frontend พร้อมกัน",
+    "scripts": {
+        "dev": "concurrently -k -n api,bot,web -c blue,magenta,cyan \"bun run dev:api\" \"bun run dev:bot\" \"bun run dev:web\"",
+        "dev:api": "cd backend && bun run dev",
+        "dev:bot": "cd backend && bun run dev:bot",
+        "dev:web": "cd frontend && bun run dev",
 
-    "build": "bun run build:backend && bun run build:web",
-    "build:backend": "cd backend && bun run build",
-    "build:web": "cd frontend && bun run build",
+        "build": "bun run build:backend && bun run build:web",
+        "build:backend": "cd backend && bun run build",
+        "build:web": "cd frontend && bun run build",
 
-    "start": "concurrently -k -n api,bot,web -c blue,magenta,cyan \"bun run start:api\" \"bun run start:bot\" \"bun run start:web\"",
-    "start:api": "cd backend && bun run start",
-    "start:bot": "cd backend && bun run start:bot",
-    "start:web": "cd frontend && bun run start",
+        "start": "concurrently -k -n api,bot,web -c blue,magenta,cyan \"bun run start:api\" \"bun run start:bot\" \"bun run start:web\"",
+        "start:api": "cd backend && bun run start",
+        "start:bot": "cd backend && bun run start:bot",
+        "start:web": "cd frontend && bun run start",
 
-    "lint": "bun run lint:backend && bun run lint:web",
-    "lint:backend": "cd backend && bun run lint",
-    "lint:web": "cd frontend && bun run lint",
+        "lint": "bun run lint:backend && bun run lint:web",
+        "lint:backend": "cd backend && bun run lint",
+        "lint:web": "cd frontend && bun run lint",
 
-    "typecheck": "cd backend && bun run typecheck",
+        "typecheck": "cd backend && bun run typecheck",
 
-    "install:all": "cd backend && bun install && cd ../frontend && bun install"
-  },
-  "devDependencies": {
-    "concurrently": "^9.2.0"
-  }
+        "install:all": "cd backend && bun install && cd ../frontend && bun install"
+    },
+    "devDependencies": {
+        "concurrently": "^9.2.0"
+    }
 }

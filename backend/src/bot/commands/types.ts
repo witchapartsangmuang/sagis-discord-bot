@@ -1,13 +1,21 @@
 import type {
-  ChatInputCommandInteraction,
-  Client,
-  RESTPostAPIChatInputApplicationCommandsJSONBody,
+    AutocompleteInteraction,
+    ChatInputCommandInteraction,
+    Client,
+    RESTPostAPIChatInputApplicationCommandsJSONBody,
 } from 'discord.js';
 
 export type CommandContext = {
-  client: Client;
-  interaction: ChatInputCommandInteraction;
-  guildId: string;
+    client: Client;
+    interaction: ChatInputCommandInteraction;
+    guildId: string;
+};
+
+/** context ของ autocomplete แยกจาก context ปกติ เพราะ interaction เป็นชนิดอื่น */
+export type AutocompleteContext = {
+    client: Client;
+    interaction: AutocompleteInteraction;
+    guildId: string;
 };
 
 /**
@@ -18,7 +26,13 @@ export type CommandContext = {
  * การประกาศ type รวมให้ครบทุกกรณีทำให้ registry เปราะโดยไม่ได้ประโยชน์อะไร
  */
 export type CommandDefinition = {
-  name: string;
-  data: RESTPostAPIChatInputApplicationCommandsJSONBody;
-  handler: (context: CommandContext) => Promise<void>;
+    name: string;
+    data: RESTPostAPIChatInputApplicationCommandsJSONBody;
+    handler: (context: CommandContext) => Promise<void>;
+    /**
+     * มีเฉพาะคำสั่งที่ตัวเลือกขึ้นกับ guild — เช่น `/ai` ที่ list model ตาม
+     * `aiAllowedModels` ของ server นั้น ซึ่ง `addChoices()` ทำไม่ได้เพราะ
+     * choices ถูก fix ตอนลงทะเบียนคำสั่งครั้งเดียวให้ทุก guild
+     */
+    autocomplete?: (context: AutocompleteContext) => Promise<void>;
 };

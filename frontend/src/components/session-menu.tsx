@@ -16,57 +16,57 @@ import type { SessionUser } from "@/lib/types";
  * `/api/auth/me` ซ้ำสองครั้งในหน้าเดียว
  */
 export function SessionMenu({ user }: { user?: SessionUser | null }) {
-  const router = useRouter();
-  const fetched = useApi<SessionUser>(user === undefined ? "/api/auth/me" : null);
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+    const router = useRouter();
+    const fetched = useApi<SessionUser>(user === undefined ? "/api/auth/me" : null);
+    const [busy, setBusy] = useState(false);
+    const [failed, setFailed] = useState(false);
 
-  const current = user ?? fetched.data;
-  if (!current) return null;
+    const current = user ?? fetched.data;
+    if (!current) return null;
 
-  const signOut = () => {
-    setBusy(true);
-    setFailed(false);
+    const signOut = () => {
+        setBusy(true);
+        setFailed(false);
 
-    /**
-     * ห้ามกลืน error ของ logout
-     *
-     * cookie เป็น httpOnly ฝั่ง browser ลบเองไม่ได้ ถ้า request ล้มแล้วเรายังพา
-     * ไปหน้า login ผู้ใช้จะเห็นว่า "ออกแล้ว" ทั้งที่ session ยังใช้งานได้อยู่จริง
-     * ซึ่งอันตรายบนเครื่องที่ใช้ร่วมกัน — เดิมโค้ดนี้ `.catch(() => undefined)`
-     * แล้วบั๊กที่ทำให้ logout ล้มทุกครั้งจึงถูกซ่อนไว้โดยไม่มีใครเห็น
-     */
-    void logout()
-      .then(() => router.replace("/login"))
-      .catch(() => {
-        setFailed(true);
-        setBusy(false);
-      });
-  };
+        /**
+         * ห้ามกลืน error ของ logout
+         *
+         * cookie เป็น httpOnly ฝั่ง browser ลบเองไม่ได้ ถ้า request ล้มแล้วเรายังพา
+         * ไปหน้า login ผู้ใช้จะเห็นว่า "ออกแล้ว" ทั้งที่ session ยังใช้งานได้อยู่จริง
+         * ซึ่งอันตรายบนเครื่องที่ใช้ร่วมกัน — เดิมโค้ดนี้ `.catch(() => undefined)`
+         * แล้วบั๊กที่ทำให้ logout ล้มทุกครั้งจึงถูกซ่อนไว้โดยไม่มีใครเห็น
+         */
+        void logout()
+            .then(() => router.replace("/login"))
+            .catch(() => {
+                setFailed(true);
+                setBusy(false);
+            });
+    };
 
-  return (
-    <div className="flex items-center gap-2 text-sm">
-      {current.avatarUrl ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={current.avatarUrl} alt="" className="size-6 rounded-full" />
-      ) : null}
+    return (
+        <div className="flex items-center gap-2 text-sm">
+            {current.avatarUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={current.avatarUrl} alt="" className="size-6 rounded-full" />
+            ) : null}
 
-      <span className="hidden text-black/60 sm:inline dark:text-white/60">
-        {current.globalName ?? current.username}
-      </span>
+            <span className="hidden text-muted sm:inline">
+                {current.globalName ?? current.username}
+            </span>
 
-      <button
-        onClick={signOut}
-        disabled={busy}
-        title={failed ? "ออกจากระบบไม่สำเร็จ — session ยังใช้งานได้อยู่ ลองอีกครั้ง" : undefined}
-        className={`rounded-lg border px-2.5 py-1 font-medium transition disabled:opacity-50 ${
-          failed
-            ? "border-red-500/50 text-red-700 hover:bg-red-500/10 dark:text-red-400"
-            : "border-black/15 hover:bg-black/5 dark:border-white/20 dark:hover:bg-white/10"
-        }`}
-      >
-        {busy ? "กำลังออก…" : failed ? "ลองออกอีกครั้ง" : "ออกจากระบบ"}
-      </button>
-    </div>
-  );
+            <button
+                onClick={signOut}
+                disabled={busy}
+                title={failed ? "Sign-out failed — your session is still active. Try again." : undefined}
+                className={`rounded-lg border px-2.5 py-1 font-medium transition disabled:opacity-50 ${
+                    failed
+                        ? "border-danger/50 text-danger hover:bg-danger/10"
+                        : "border-line hover:bg-line/40"
+                }`}
+            >
+                {busy ? "Signing out…" : failed ? "Try again" : "Sign out"}
+            </button>
+        </div>
+    );
 }

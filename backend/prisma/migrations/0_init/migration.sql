@@ -30,217 +30,217 @@ CREATE TYPE "BotGuildStatus" AS ENUM ('ACTIVE', 'UNAVAILABLE', 'LEFT');
 
 -- CreateTable
 CREATE TABLE "BotGuild" (
-    "guildId" TEXT NOT NULL,
-    "name" TEXT NOT NULL,
-    "iconHash" TEXT,
-    "ownerId" TEXT,
-    "status" "BotGuildStatus" NOT NULL DEFAULT 'ACTIVE',
-    "installedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "lastSeenAt" TIMESTAMP(3),
-    "leftAt" TIMESTAMP(3),
-    "updatedAt" TIMESTAMP(3) NOT NULL,
+        "guildId" TEXT NOT NULL,
+        "name" TEXT NOT NULL,
+        "iconHash" TEXT,
+        "ownerId" TEXT,
+        "status" "BotGuildStatus" NOT NULL DEFAULT 'ACTIVE',
+        "installedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "lastSeenAt" TIMESTAMP(3),
+        "leftAt" TIMESTAMP(3),
+        "updatedAt" TIMESTAMP(3) NOT NULL,
 
-    CONSTRAINT "BotGuild_pkey" PRIMARY KEY ("guildId")
+        CONSTRAINT "BotGuild_pkey" PRIMARY KEY ("guildId")
 );
 
 -- CreateTable
 CREATE TABLE "VoiceRule" (
-    "id" TEXT NOT NULL,
-    "guildId" TEXT NOT NULL,
-    "channelId" TEXT NOT NULL,
-    "windowSeconds" INTEGER NOT NULL DEFAULT 600,
-    "allowedLeaveCount" INTEGER NOT NULL DEFAULT 3,
-    "cooldownSeconds" INTEGER NOT NULL DEFAULT 600,
-    "countChannelMoves" BOOLEAN NOT NULL DEFAULT true,
-    "enabled" BOOLEAN NOT NULL DEFAULT true,
-    "version" INTEGER NOT NULL DEFAULT 1,
-    "progressiveEnabled" BOOLEAN NOT NULL DEFAULT false,
-    "progressiveSteps" INTEGER[] DEFAULT ARRAY[300, 600, 1800]::INTEGER[],
-    "escalationResetSeconds" INTEGER NOT NULL DEFAULT 86400,
-    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "updatedAt" TIMESTAMP(3) NOT NULL,
+        "id" TEXT NOT NULL,
+        "guildId" TEXT NOT NULL,
+        "channelId" TEXT NOT NULL,
+        "windowSeconds" INTEGER NOT NULL DEFAULT 600,
+        "allowedLeaveCount" INTEGER NOT NULL DEFAULT 3,
+        "cooldownSeconds" INTEGER NOT NULL DEFAULT 600,
+        "countChannelMoves" BOOLEAN NOT NULL DEFAULT true,
+        "enabled" BOOLEAN NOT NULL DEFAULT true,
+        "version" INTEGER NOT NULL DEFAULT 1,
+        "progressiveEnabled" BOOLEAN NOT NULL DEFAULT false,
+        "progressiveSteps" INTEGER[] DEFAULT ARRAY[300, 600, 1800]::INTEGER[],
+        "escalationResetSeconds" INTEGER NOT NULL DEFAULT 86400,
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updatedAt" TIMESTAMP(3) NOT NULL,
 
-    CONSTRAINT "VoiceRule_pkey" PRIMARY KEY ("id")
+        CONSTRAINT "VoiceRule_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
 CREATE TABLE "ScheduledRule" (
-    "id" TEXT NOT NULL,
-    "guildId" TEXT NOT NULL,
-    "channelId" TEXT NOT NULL,
-    "dayOfWeek" INTEGER NOT NULL,
-    "startMinute" INTEGER NOT NULL,
-    "endMinute" INTEGER NOT NULL,
-    "windowSeconds" INTEGER,
-    "allowedLeaveCount" INTEGER,
-    "cooldownSeconds" INTEGER,
-    "enabled" BOOLEAN NOT NULL DEFAULT true,
-    "priority" INTEGER NOT NULL DEFAULT 0,
-    "note" TEXT,
-    "createdBy" TEXT,
-    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "updatedAt" TIMESTAMP(3) NOT NULL,
+        "id" TEXT NOT NULL,
+        "guildId" TEXT NOT NULL,
+        "channelId" TEXT NOT NULL,
+        "dayOfWeek" INTEGER NOT NULL,
+        "startMinute" INTEGER NOT NULL,
+        "endMinute" INTEGER NOT NULL,
+        "windowSeconds" INTEGER,
+        "allowedLeaveCount" INTEGER,
+        "cooldownSeconds" INTEGER,
+        "enabled" BOOLEAN NOT NULL DEFAULT true,
+        "priority" INTEGER NOT NULL DEFAULT 0,
+        "note" TEXT,
+        "createdBy" TEXT,
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updatedAt" TIMESTAMP(3) NOT NULL,
 
-    CONSTRAINT "ScheduledRule_pkey" PRIMARY KEY ("id")
+        CONSTRAINT "ScheduledRule_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
 CREATE TABLE "VoiceLeaveEvent" (
-    "id" TEXT NOT NULL,
-    "guildId" TEXT NOT NULL,
-    "channelId" TEXT NOT NULL,
-    "userId" TEXT NOT NULL,
-    "wasMove" BOOLEAN NOT NULL DEFAULT false,
-    "leftAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "ignoredAt" TIMESTAMP(3),
-    "ignoredReason" "LeaveIgnoreReason",
+        "id" TEXT NOT NULL,
+        "guildId" TEXT NOT NULL,
+        "channelId" TEXT NOT NULL,
+        "userId" TEXT NOT NULL,
+        "wasMove" BOOLEAN NOT NULL DEFAULT false,
+        "leftAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "ignoredAt" TIMESTAMP(3),
+        "ignoredReason" "LeaveIgnoreReason",
 
-    CONSTRAINT "VoiceLeaveEvent_pkey" PRIMARY KEY ("id")
+        CONSTRAINT "VoiceLeaveEvent_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
 CREATE TABLE "VoiceCooldown" (
-    "id" TEXT NOT NULL,
-    "guildId" TEXT NOT NULL,
-    "channelId" TEXT NOT NULL,
-    "userId" TEXT NOT NULL,
-    "lockedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "expiresAt" TIMESTAMP(3) NOT NULL,
-    "status" "CooldownStatus" NOT NULL DEFAULT 'ACTIVE',
-    "originalConnectState" "ConnectState" NOT NULL,
-    "releasedAt" TIMESTAMP(3),
-    "releasedBy" TEXT,
-    "releaseReason" TEXT,
-    "failureReason" TEXT,
-    "triggerLeaveCount" INTEGER NOT NULL,
-    "ruleVersion" INTEGER NOT NULL DEFAULT 1,
-    "escalationLevel" INTEGER NOT NULL DEFAULT 1,
-    "unlockAttempts" INTEGER NOT NULL DEFAULT 0,
-    "nextRetryAt" TIMESTAMP(3),
-    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "updatedAt" TIMESTAMP(3) NOT NULL,
-    "activeKey" TEXT,
+        "id" TEXT NOT NULL,
+        "guildId" TEXT NOT NULL,
+        "channelId" TEXT NOT NULL,
+        "userId" TEXT NOT NULL,
+        "lockedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "expiresAt" TIMESTAMP(3) NOT NULL,
+        "status" "CooldownStatus" NOT NULL DEFAULT 'ACTIVE',
+        "originalConnectState" "ConnectState" NOT NULL,
+        "releasedAt" TIMESTAMP(3),
+        "releasedBy" TEXT,
+        "releaseReason" TEXT,
+        "failureReason" TEXT,
+        "triggerLeaveCount" INTEGER NOT NULL,
+        "ruleVersion" INTEGER NOT NULL DEFAULT 1,
+        "escalationLevel" INTEGER NOT NULL DEFAULT 1,
+        "unlockAttempts" INTEGER NOT NULL DEFAULT 0,
+        "nextRetryAt" TIMESTAMP(3),
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updatedAt" TIMESTAMP(3) NOT NULL,
+        "activeKey" TEXT,
 
-    CONSTRAINT "VoiceCooldown_pkey" PRIMARY KEY ("id")
+        CONSTRAINT "VoiceCooldown_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
 CREATE TABLE "AuditLog" (
-    "id" TEXT NOT NULL,
-    "guildId" TEXT NOT NULL,
-    "channelId" TEXT,
-    "targetUserId" TEXT,
-    "actorUserId" TEXT,
-    "action" TEXT NOT NULL,
-    "result" "AuditResult" NOT NULL,
-    "detail" TEXT,
-    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "id" TEXT NOT NULL,
+        "guildId" TEXT NOT NULL,
+        "channelId" TEXT,
+        "targetUserId" TEXT,
+        "actorUserId" TEXT,
+        "action" TEXT NOT NULL,
+        "result" "AuditResult" NOT NULL,
+        "detail" TEXT,
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
-    CONSTRAINT "AuditLog_pkey" PRIMARY KEY ("id")
+        CONSTRAINT "AuditLog_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
 CREATE TABLE "GuildExemption" (
-    "id" TEXT NOT NULL,
-    "guildId" TEXT NOT NULL,
-    "kind" "ExemptionKind" NOT NULL,
-    "targetId" TEXT NOT NULL,
-    "note" TEXT,
-    "createdBy" TEXT,
-    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "id" TEXT NOT NULL,
+        "guildId" TEXT NOT NULL,
+        "kind" "ExemptionKind" NOT NULL,
+        "targetId" TEXT NOT NULL,
+        "note" TEXT,
+        "createdBy" TEXT,
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
-    CONSTRAINT "GuildExemption_pkey" PRIMARY KEY ("id")
+        CONSTRAINT "GuildExemption_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
 CREATE TABLE "GuildSettings" (
-    "guildId" TEXT NOT NULL,
-    "notificationChannelId" TEXT,
-    "timezone" TEXT NOT NULL DEFAULT 'Asia/Bangkok',
-    "warningEnabled" BOOLEAN NOT NULL DEFAULT true,
-    "dmNotificationsEnabled" BOOLEAN NOT NULL DEFAULT true,
-    "leaveEventRetentionDays" INTEGER NOT NULL DEFAULT 60,
-    "aiPromptChannelId" TEXT,
-    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "updatedAt" TIMESTAMP(3) NOT NULL,
+        "guildId" TEXT NOT NULL,
+        "notificationChannelId" TEXT,
+        "timezone" TEXT NOT NULL DEFAULT 'Asia/Bangkok',
+        "warningEnabled" BOOLEAN NOT NULL DEFAULT true,
+        "dmNotificationsEnabled" BOOLEAN NOT NULL DEFAULT true,
+        "leaveEventRetentionDays" INTEGER NOT NULL DEFAULT 60,
+        "aiPromptChannelId" TEXT,
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updatedAt" TIMESTAMP(3) NOT NULL,
 
-    CONSTRAINT "GuildSettings_pkey" PRIMARY KEY ("guildId")
+        CONSTRAINT "GuildSettings_pkey" PRIMARY KEY ("guildId")
 );
 
 -- CreateTable
 CREATE TABLE "VoiceWarning" (
-    "id" TEXT NOT NULL,
-    "guildId" TEXT NOT NULL,
-    "channelId" TEXT NOT NULL,
-    "userId" TEXT NOT NULL,
-    "leaveCount" INTEGER NOT NULL,
-    "threshold" INTEGER NOT NULL,
-    "delivery" "WarningDelivery" NOT NULL,
-    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "id" TEXT NOT NULL,
+        "guildId" TEXT NOT NULL,
+        "channelId" TEXT NOT NULL,
+        "userId" TEXT NOT NULL,
+        "leaveCount" INTEGER NOT NULL,
+        "threshold" INTEGER NOT NULL,
+        "delivery" "WarningDelivery" NOT NULL,
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
-    CONSTRAINT "VoiceWarning_pkey" PRIMARY KEY ("id")
+        CONSTRAINT "VoiceWarning_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
 CREATE TABLE "SystemAlert" (
-    "id" TEXT NOT NULL,
-    "guildId" TEXT,
-    "channelId" TEXT,
-    "kind" TEXT NOT NULL,
-    "severity" "AlertSeverity" NOT NULL,
-    "message" TEXT NOT NULL,
-    "detail" TEXT,
-    "resolvedAt" TIMESTAMP(3),
-    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "id" TEXT NOT NULL,
+        "guildId" TEXT,
+        "channelId" TEXT,
+        "kind" TEXT NOT NULL,
+        "severity" "AlertSeverity" NOT NULL,
+        "message" TEXT NOT NULL,
+        "detail" TEXT,
+        "resolvedAt" TIMESTAMP(3),
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
-    CONSTRAINT "SystemAlert_pkey" PRIMARY KEY ("id")
+        CONSTRAINT "SystemAlert_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
 CREATE TABLE "AdminSession" (
-    "id" TEXT NOT NULL,
-    "discordUserId" TEXT NOT NULL,
-    "username" TEXT NOT NULL,
-    "globalName" TEXT,
-    "avatarHash" TEXT,
-    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "lastSeenAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "expiresAt" TIMESTAMP(3) NOT NULL,
-    "revokedAt" TIMESTAMP(3),
+        "id" TEXT NOT NULL,
+        "discordUserId" TEXT NOT NULL,
+        "username" TEXT NOT NULL,
+        "globalName" TEXT,
+        "avatarHash" TEXT,
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "lastSeenAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "expiresAt" TIMESTAMP(3) NOT NULL,
+        "revokedAt" TIMESTAMP(3),
 
-    CONSTRAINT "AdminSession_pkey" PRIMARY KEY ("id")
+        CONSTRAINT "AdminSession_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
 CREATE TABLE "VoiceAppeal" (
-    "id" TEXT NOT NULL,
-    "guildId" TEXT NOT NULL,
-    "channelId" TEXT NOT NULL,
-    "userId" TEXT NOT NULL,
-    "cooldownId" TEXT,
-    "reason" TEXT NOT NULL,
-    "status" "AppealStatus" NOT NULL DEFAULT 'PENDING',
-    "reviewedBy" TEXT,
-    "reviewNote" TEXT,
-    "reviewedAt" TIMESTAMP(3),
-    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "updatedAt" TIMESTAMP(3) NOT NULL,
-    "pendingKey" TEXT,
+        "id" TEXT NOT NULL,
+        "guildId" TEXT NOT NULL,
+        "channelId" TEXT NOT NULL,
+        "userId" TEXT NOT NULL,
+        "cooldownId" TEXT,
+        "reason" TEXT NOT NULL,
+        "status" "AppealStatus" NOT NULL DEFAULT 'PENDING',
+        "reviewedBy" TEXT,
+        "reviewNote" TEXT,
+        "reviewedAt" TIMESTAMP(3),
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updatedAt" TIMESTAMP(3) NOT NULL,
+        "pendingKey" TEXT,
 
-    CONSTRAINT "VoiceAppeal_pkey" PRIMARY KEY ("id")
+        CONSTRAINT "VoiceAppeal_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
 CREATE TABLE "RuleChangeHistory" (
-    "id" TEXT NOT NULL,
-    "guildId" TEXT NOT NULL,
-    "channelId" TEXT NOT NULL,
-    "actorUserId" TEXT NOT NULL,
-    "before" JSONB,
-    "after" JSONB NOT NULL,
-    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "id" TEXT NOT NULL,
+        "guildId" TEXT NOT NULL,
+        "channelId" TEXT NOT NULL,
+        "actorUserId" TEXT NOT NULL,
+        "before" JSONB,
+        "after" JSONB NOT NULL,
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
-    CONSTRAINT "RuleChangeHistory_pkey" PRIMARY KEY ("id")
+        CONSTRAINT "RuleChangeHistory_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateIndex

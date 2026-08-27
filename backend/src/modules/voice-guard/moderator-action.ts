@@ -9,9 +9,9 @@ const log = logger.child({ component: 'moderator-action' });
 const LOOKBACK_MS = 5_000;
 
 export type ModeratorAction =
-  | { kind: 'MOVE'; executorId: string }
-  | { kind: 'DISCONNECT'; executorId: string }
-  | null;
+    | { kind: 'MOVE'; executorId: string }
+    | { kind: 'DISCONNECT'; executorId: string }
+    | null;
 
 /**
  * Phase 2 item 7 — แยกเหตุการณ์ที่ moderator หรือ bot เป็นผู้ย้าย/ตัดสมาชิกออก
@@ -29,48 +29,48 @@ export type ModeratorAction =
  * ระบบจะไม่นับครั้งนั้น — เลือกพลาดไปทางไม่ลงโทษเกินจริง ตามเป้าหมายของ Phase 2
  */
 export async function detectModeratorAction(
-  guild: Guild,
-  userId: string,
-  destinationChannelId: string | null,
-  now = Date.now(),
+    guild: Guild,
+    userId: string,
+    destinationChannelId: string | null,
+    now = Date.now(),
 ): Promise<ModeratorAction> {
-  if (!env.IGNORE_MODERATOR_MOVES) return null;
+    if (!env.IGNORE_MODERATOR_MOVES) return null;
 
-  const me = guild.members.me;
-  if (!me?.permissions.has(PermissionFlagsBits.ViewAuditLog)) {
-    log.trace({ guildId: guild.id }, 'no ViewAuditLog permission, skipping moderator detection');
-    return null;
-  }
-
-  const type = destinationChannelId ? AuditLogEvent.MemberMove : AuditLogEvent.MemberDisconnect;
-
-  try {
-    const logs = await guild.fetchAuditLogs({ type, limit: 5 });
-
-    for (const entry of logs.entries.values()) {
-      if (now - entry.createdTimestamp > LOOKBACK_MS) continue;
-
-      const executorId = entry.executor?.id;
-      // สมาชิกย้ายตัวเองไม่นับเป็นการกระทำของ moderator
-      if (!executorId || executorId === userId) continue;
-
-      if (destinationChannelId) {
-        // extra ของ MemberDisconnect ไม่มี channel จึงต้อง narrow ก่อนอ่าน
-        const extra: unknown = entry.extra;
-        const movedTo =
-          extra !== null && typeof extra === 'object' && 'channel' in extra
-            ? (extra as { channel?: { id?: string } }).channel?.id
-            : undefined;
-        if (movedTo && movedTo !== destinationChannelId) continue;
-        return { kind: 'MOVE', executorId };
-      }
-
-      return { kind: 'DISCONNECT', executorId };
+    const me = guild.members.me;
+    if (!me?.permissions.has(PermissionFlagsBits.ViewAuditLog)) {
+        log.trace({ guildId: guild.id }, 'no ViewAuditLog permission, skipping moderator detection');
+        return null;
     }
-  } catch (error) {
-    // ไม่ให้ล้มการบังคับใช้กฎเพราะอ่าน audit log ไม่ได้
-    log.warn({ err: error, guildId: guild.id }, 'failed to read discord audit log');
-  }
 
-  return null;
+    const type = destinationChannelId ? AuditLogEvent.MemberMove : AuditLogEvent.MemberDisconnect;
+
+    try {
+        const logs = await guild.fetchAuditLogs({ type, limit: 5 });
+
+        for (const entry of logs.entries.values()) {
+            if (now - entry.createdTimestamp > LOOKBACK_MS) continue;
+
+            const executorId = entry.executor?.id;
+            // สมาชิกย้ายตัวเองไม่นับเป็นการกระทำของ moderator
+            if (!executorId || executorId === userId) continue;
+
+            if (destinationChannelId) {
+                // extra ของ MemberDisconnect ไม่มี channel จึงต้อง narrow ก่อนอ่าน
+                const extra: unknown = entry.extra;
+                const movedTo =
+                    extra !== null && typeof extra === 'object' && 'channel' in extra
+                        ? (extra as { channel?: { id?: string } }).channel?.id
+                        : undefined;
+                if (movedTo && movedTo !== destinationChannelId) continue;
+                return { kind: 'MOVE', executorId };
+            }
+
+            return { kind: 'DISCONNECT', executorId };
+        }
+    } catch (error) {
+        // ไม่ให้ล้มการบังคับใช้กฎเพราะอ่าน audit log ไม่ได้
+        log.warn({ err: error, guildId: guild.id }, 'failed to read discord audit log');
+    }
+
+    return null;
 }

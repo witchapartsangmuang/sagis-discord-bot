@@ -1,22 +1,22 @@
 import { prisma } from '../../database/prisma.js';
 
 export type ActivityKey = {
-  guildId: string;
-  channelId: string;
-  userId: string;
+    guildId: string;
+    channelId: string;
+    userId: string;
 };
 
 export type VoiceEventType = 'JOIN' | 'LEAVE' | 'MOVE';
 
 export type IgnoreReason =
-  | 'DUPLICATE_EVENT'
-  /** legacy — แถวเก่าจากตอนที่ยังมี grace period ระบบไม่เขียนค่านี้อีกแล้ว */
-  | 'GRACE_PERIOD_REJOIN'
-  | 'MODERATOR_MOVE'
-  | 'MODERATOR_DISCONNECT'
-  | 'EXEMPT_MEMBER'
-  | 'RULE_DISABLED'
-  | 'MOVE_NOT_COUNTED';
+    | 'DUPLICATE_EVENT'
+    /** legacy — แถวเก่าจากตอนที่ยังมี grace period ระบบไม่เขียนค่านี้อีกแล้ว */
+    | 'GRACE_PERIOD_REJOIN'
+    | 'MODERATOR_MOVE'
+    | 'MODERATOR_DISCONNECT'
+    | 'EXEMPT_MEMBER'
+    | 'RULE_DISABLED'
+    | 'MOVE_NOT_COUNTED';
 
 /**
  * บันทึกเหตุการณ์ voice — **เรียกทุกครั้งเสมอ**
@@ -31,28 +31,28 @@ export type IgnoreReason =
  * ว่างเปล่าทั้งหมด — ข้อมูลหายไปเงียบ ๆ โดยไม่มีอะไรบอก
  */
 export async function recordVoiceActivity(
-  input: ActivityKey & {
-    eventType: VoiceEventType;
-    occurredAt: Date;
-    wasMove?: boolean;
-    ignoredReason?: IgnoreReason;
-  },
-): Promise<string> {
-  const created = await prisma.voiceActivityEvent.create({
-    data: {
-      guildId: input.guildId,
-      channelId: input.channelId,
-      userId: input.userId,
-      eventType: input.eventType,
-      wasMove: input.wasMove ?? false,
-      occurredAt: input.occurredAt,
-      ignoredAt: input.ignoredReason ? new Date() : null,
-      ignoredReason: input.ignoredReason ?? null,
+    input: ActivityKey & {
+        eventType: VoiceEventType;
+        occurredAt: Date;
+        wasMove?: boolean;
+        ignoredReason?: IgnoreReason;
     },
-    select: { id: true },
-  });
+): Promise<string> {
+    const created = await prisma.voiceActivityEvent.create({
+        data: {
+            guildId: input.guildId,
+            channelId: input.channelId,
+            userId: input.userId,
+            eventType: input.eventType,
+            wasMove: input.wasMove ?? false,
+            occurredAt: input.occurredAt,
+            ignoredAt: input.ignoredReason ? new Date() : null,
+            ignoredReason: input.ignoredReason ?? null,
+        },
+        select: { id: true },
+    });
 
-  return created.id;
+    return created.id;
 }
 
 /**
@@ -63,21 +63,21 @@ export async function recordVoiceActivity(
  * ถูกนับซ้ำและระงับทันทีในรอบใหม่
  */
 export async function resolveWindowStart(
-  input: ActivityKey & { windowSeconds: number; now: Date },
+    input: ActivityKey & { windowSeconds: number; now: Date },
 ): Promise<Date> {
-  const rollingStart = new Date(input.now.getTime() - input.windowSeconds * 1000);
+    const rollingStart = new Date(input.now.getTime() - input.windowSeconds * 1000);
 
-  const lastCooldown = await prisma.voiceCooldown.findFirst({
-    where: { guildId: input.guildId, channelId: input.channelId, userId: input.userId },
-    orderBy: { lockedAt: 'desc' },
-    select: { lockedAt: true },
-  });
+    const lastCooldown = await prisma.voiceCooldown.findFirst({
+        where: { guildId: input.guildId, channelId: input.channelId, userId: input.userId },
+        orderBy: { lockedAt: 'desc' },
+        select: { lockedAt: true },
+    });
 
-  if (lastCooldown && lastCooldown.lockedAt > rollingStart) {
-    return lastCooldown.lockedAt;
-  }
+    if (lastCooldown && lastCooldown.lockedAt > rollingStart) {
+        return lastCooldown.lockedAt;
+    }
 
-  return rollingStart;
+    return rollingStart;
 }
 
 /**
@@ -90,18 +90,18 @@ export async function resolveWindowStart(
 const COUNTABLE_TYPES = ['LEAVE', 'MOVE'] as const;
 
 export async function countCountableLeaves(
-  input: ActivityKey & { since: Date },
+    input: ActivityKey & { since: Date },
 ): Promise<number> {
-  return prisma.voiceActivityEvent.count({
-    where: {
-      guildId: input.guildId,
-      channelId: input.channelId,
-      userId: input.userId,
-      occurredAt: { gte: input.since },
-      eventType: { in: [...COUNTABLE_TYPES] },
-      ignoredAt: null,
-    },
-  });
+    return prisma.voiceActivityEvent.count({
+        where: {
+            guildId: input.guildId,
+            channelId: input.channelId,
+            userId: input.userId,
+            occurredAt: { gte: input.since },
+            eventType: { in: [...COUNTABLE_TYPES] },
+            ignoredAt: null,
+        },
+    });
 }
 
 /**
@@ -111,23 +111,23 @@ export async function countCountableLeaves(
  * "เกิดอะไรขึ้นจริง" ไม่ใช่ "อะไรถูกนำไปลงโทษ"
  */
 export async function listActivitySince(
-  input: ActivityKey & {
-    since: Date;
-    types?: VoiceEventType[];
-    countableOnly?: boolean;
-  },
-) {
-  return prisma.voiceActivityEvent.findMany({
-    where: {
-      guildId: input.guildId,
-      channelId: input.channelId,
-      userId: input.userId,
-      occurredAt: { gte: input.since },
-      ...(input.types ? { eventType: { in: input.types } } : {}),
-      ...(input.countableOnly
-        ? { eventType: { in: [...COUNTABLE_TYPES] }, ignoredAt: null }
-        : {}),
+    input: ActivityKey & {
+        since: Date;
+        types?: VoiceEventType[];
+        countableOnly?: boolean;
     },
-    orderBy: { occurredAt: 'asc' },
-  });
+) {
+    return prisma.voiceActivityEvent.findMany({
+        where: {
+            guildId: input.guildId,
+            channelId: input.channelId,
+            userId: input.userId,
+            occurredAt: { gte: input.since },
+            ...(input.types ? { eventType: { in: input.types } } : {}),
+            ...(input.countableOnly
+                ? { eventType: { in: [...COUNTABLE_TYPES] }, ignoredAt: null }
+                : {}),
+        },
+        orderBy: { occurredAt: 'asc' },
+    });
 }

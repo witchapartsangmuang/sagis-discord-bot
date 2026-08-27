@@ -1,26 +1,87 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
+/*
+    Theme สร้างจาก palette 4 สี — F9F8F6 / EFE9E3 / D9CFC7 / C9B59C
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+    palette ให้มาแต่โทนสว่าง ไม่มีสีเข้มพอจะเป็นตัวอักษร จึงต่อ ramp ลงไป
+    ในโทนอุ่นเดียวกัน (ink / muted / faint) และดึงโทน accent เดิมมาใช้ซ้ำ
+    ในโหมดมืด โดยสลับบทบาท: สีจาก palette กลายเป็นตัวอักษรบนพื้นน้ำตาลเข้ม
+*/
+:root {
+    color-scheme: light;
+
+    --canvas: #f9f8f6;
+    --surface: #efe9e3;
+    --line: #d9cfc7;
+    --accent: #c9b59c;
+    --accent-strong: #b39871;
+
+    --ink: #2e2823;
+    --muted: #6b6058;
+    --faint: #8b8078;
+
+    /*
+        สีบอกสถานะถูกลดความสดให้เข้าโทนอุ่น ถ้าใช้แดง/เขียวเต็มสีจะตีกับ palette
+        ทุกตัวผ่านอัตราคอนทราสต์ >= 4.5:1 บนทั้งพื้น canvas และ surface
+    */
+    --success: #4f6140;
+    --warning: #8a6a2f;
+    --danger: #a6503c;
+    --danger-strong: #8c4231;
+    --info: #7a6553;
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+    :root {
+        color-scheme: dark;
+
+        --canvas: #1a1815;
+        --surface: #23201c;
+        --line: #3a342e;
+        --accent: #c9b59c;
+        --accent-strong: #d9cfc7;
+
+        --ink: #efe9e3;
+        --muted: #a89d92;
+        --faint: #79706a;
+
+        --success: #a3bb8c;
+        --warning: #d6b678;
+        --danger: #dd9382;
+        --danger-strong: #e8a897;
+        --info: #d9cfc7;
+    }
+}
+
+@theme inline {
+    --color-canvas: var(--canvas);
+    --color-surface: var(--surface);
+    --color-line: var(--line);
+    --color-accent: var(--accent);
+    --color-accent-strong: var(--accent-strong);
+
+    --color-ink: var(--ink);
+    --color-muted: var(--muted);
+    --color-faint: var(--faint);
+
+    --color-success: var(--success);
+    --color-warning: var(--warning);
+    --color-danger: var(--danger);
+    --color-danger-strong: var(--danger-strong);
+    --color-info: var(--info);
+
+    /* accent สว่างเท่ากันทั้งสองโหมด ตัวอักษรบนมันจึงต้องเข้มค้างไว้ */
+    --color-on-accent: #2e2823;
+
+    --font-sans: var(--font-geist-sans);
+    --font-mono: var(--font-geist-mono);
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+    background: var(--canvas);
+    color: var(--ink);
+    font-family: Arial, Helvetica, sans-serif;
+
+    /* select ของ browser จะได้ไม่โผล่เป็นสีฟ้า default */
+    accent-color: var(--accent);
 }

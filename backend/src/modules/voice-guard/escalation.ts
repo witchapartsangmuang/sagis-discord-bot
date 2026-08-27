@@ -2,10 +2,10 @@ import { prisma } from '../../database/prisma.js';
 import type { ResolvedRule } from './rule-service.js';
 
 export type Escalation = {
-  cooldownSeconds: number;
-  escalationLevel: number;
-  /** true เมื่อชนเพดานแล้ว — ใช้บอกสมาชิกว่าจะไม่โดนหนักกว่านี้ */
-  atCeiling: boolean;
+    cooldownSeconds: number;
+    escalationLevel: number;
+    /** true เมื่อชนเพดานแล้ว — ใช้บอกสมาชิกว่าจะไม่โดนหนักกว่านี้ */
+    atCeiling: boolean;
 };
 
 /**
@@ -30,38 +30,38 @@ export type Escalation = {
  * ไม่โตขึ้นเรื่อย ๆ จนกลายเป็นการแบนถาวรที่ไม่มีใครกดปลด
  */
 export async function resolveEscalation(input: {
-  guildId: string;
-  channelId: string;
-  userId: string;
-  rule: ResolvedRule;
-  now: Date;
+    guildId: string;
+    channelId: string;
+    userId: string;
+    rule: ResolvedRule;
+    now: Date;
 }): Promise<Escalation> {
-  const { rule } = input;
+    const { rule } = input;
 
-  const steps = rule.progressiveSteps.filter((step) => step > 0);
+    const steps = rule.progressiveSteps.filter((step) => step > 0);
 
-  if (!rule.progressiveEnabled || steps.length === 0) {
-    return { cooldownSeconds: rule.cooldownSeconds, escalationLevel: 1, atCeiling: false };
-  }
+    if (!rule.progressiveEnabled || steps.length === 0) {
+        return { cooldownSeconds: rule.cooldownSeconds, escalationLevel: 1, atCeiling: false };
+    }
 
-  const since = new Date(input.now.getTime() - rule.escalationResetSeconds * 1000);
+    const since = new Date(input.now.getTime() - rule.escalationResetSeconds * 1000);
 
-  const priorLocks = await prisma.voiceCooldown.count({
-    where: {
-      guildId: input.guildId,
-      channelId: input.channelId,
-      userId: input.userId,
-      lockedAt: { gte: since },
-      status: { not: 'FAILED' },
-    },
-  });
+    const priorLocks = await prisma.voiceCooldown.count({
+        where: {
+            guildId: input.guildId,
+            channelId: input.channelId,
+            userId: input.userId,
+            lockedAt: { gte: since },
+            status: { not: 'FAILED' },
+        },
+    });
 
-  const level = Math.min(priorLocks + 1, steps.length);
-  const cooldownSeconds = steps[level - 1] ?? rule.cooldownSeconds;
+    const level = Math.min(priorLocks + 1, steps.length);
+    const cooldownSeconds = steps[level - 1] ?? rule.cooldownSeconds;
 
-  return {
-    cooldownSeconds,
-    escalationLevel: level,
-    atCeiling: level === steps.length,
-  };
+    return {
+        cooldownSeconds,
+        escalationLevel: level,
+        atCeiling: level === steps.length,
+    };
 }

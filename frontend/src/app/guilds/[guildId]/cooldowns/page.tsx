@@ -5,14 +5,19 @@ import { useEffect, useState } from "react";
 import { Badge, Button, Card, Empty, ErrorBox, inputClass, Spinner } from "@/components/ui";
 import { useApi } from "@/hooks/use-api";
 import { apiFetch, ApiError } from "@/lib/api";
-import { countdownFrom, formatDateTime } from "@/lib/format";
-import type { Cooldown, CooldownStatus, UserDisplay } from "@/lib/types";
+import { UserLabel } from "@/components/user-label";
+import { countdownFrom, formatDateTime, formatDuration } from "@/lib/format";
+import type {
+  Cooldown,
+  CooldownEvidence,
+  CooldownStatus,
+} from "@/lib/types";
 
 const STATUS_TABS: { value: CooldownStatus; label: string }[] = [
-  { value: "ACTIVE", label: "กำลังระงับ" },
-  { value: "EXPIRED", label: "หมดเวลาแล้ว" },
-  { value: "MANUALLY_RELEASED", label: "ปลดโดยผู้ดูแล" },
-  { value: "FAILED", label: "ล้มเหลว" },
+  { value: "ACTIVE", label: "Active" },
+  { value: "EXPIRED", label: "Expired" },
+  { value: "MANUALLY_RELEASED", label: "Manually released" },
+  { value: "FAILED", label: "Failed" },
 ];
 
 /**
@@ -37,35 +42,111 @@ function useClock(active: boolean): number {
   return now;
 }
 
-function UserLabel({ user }: { user: UserDisplay }) {
-  return (
-    <span className="flex items-center gap-2">
-      {user.avatarUrl ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={user.avatarUrl} alt="" className="size-6 rounded-full" />
-      ) : (
-        <span className="flex size-6 items-center justify-center rounded-full bg-black/10 text-[10px] font-semibold dark:bg-white/10">
-          {user.displayName.slice(0, 2)}
-        </span>
-      )}
-      <span className="font-medium">{user.displayName}</span>
-      {!user.inGuild && <Badge>ออกจาก server แล้ว</Badge>}
-    </span>
-  );
-}
-
 function Countdown({ expiresAt, now }: { expiresAt: string; now: number }) {
   const { seconds, label, expired } = countdownFrom(expiresAt, now);
 
   if (expired) {
-    return <Badge tone="info">ครบกำหนดแล้ว — รอระบบปลด</Badge>;
+    return <Badge tone="info">Expired — waiting for release</Badge>;
   }
 
   // ใกล้หมดเวลาให้เปลี่ยนสี เพื่อให้ผู้ดูแลเห็นว่าไม่ต้องรีบปลดเองก็ได้
   return (
     <Badge tone={seconds <= 60 ? "success" : "warning"}>
-      เหลือ <span className="font-mono tabular-nums">{label}</span>
+      Ends in <span className="font-mono tabular-nums">{label}</span>
     </Badge>
+  );
+}
+
+const EVENT_TONE = {
+  JOIN: "neutral",
+  LEAVE: "warning",
+  MOVE: "info",
+} as const;
+
+/**
+ * หลักฐานที่ระบบใช้ตัดสินระงับ
+ *
+ * โหลดตอนกางเท่านั้น เพราะหน้านี้แสดงได้ทีละหลายสิบแถว ถ้าดึงล่วงหน้าทุกแถว
+ * จะยิง request ตามจำนวนรายการโดยที่ผู้ดูแลอาจไม่เปิดดูสักอัน
+ *
+ * แสดง **ทุกเหตุการณ์** รวมที่ไม่ถูกนับ เพื่อให้เห็นว่าอะไรถูกตัดออกเพราะอะไร —
+ * เป็นข้อมูลชุดเดียวกับที่ควรใช้ประกอบการพิจารณา appeal
+ */
+function Evidence({ guildId, cooldownId }: { guildId: string; cooldownId: string }) {
+  const evidence = useApi<CooldownEvidence>(
+    `/api/guilds/${guildId}/cooldowns/${cooldownId}/evidence`,
+  );
+
+  if (evidence.loading) return <Spinner label="Loading evidence" />;
+  if (evidence.error) return <ErrorBox message={evidence.error.message} />;
+  if (!evidence.data) return null;
+
+  const { ruleAtDecision, windowStart, activityEvents, warnings } = evidence.data;
+  const counted = activityEvents.filter(
+    (event) => event.ignoredAt === null && event.eventType !== "JOIN",
+  );
+
+  return (
+    <div className="mt-3 space-y-4 rounded-lg bg-canvas p-3">
+      <div>
+        <p className="text-xs font-medium">Rule at the time of the decision</p>
+        <p className="mt-1 text-xs text-muted">
+          v{ruleAtDecision.version} · window {formatDuration(ruleAtDecision.windowSeconds)} ·{" "}
+          {ruleAtDecision.allowedLeaveCount} allowed leaves · cooldown{" "}
+          {formatDuration(ruleAtDecision.cooldownSeconds)} ·{" "}
+          {ruleAtDecision.countChannelMoves ? "moves counted" : "moves not counted"}
+        </p>
+        <p className="mt-1 text-xs text-faint">
+          Window opened {formatDateTime(windowStart)} · {counted.length} of{" "}
+          {activityEvents.length} events counted
+        </p>
+      </div>
+
+      <div>
+        <p className="text-xs font-medium">Voice activity in the window</p>
+        {activityEvents.length === 0 ? (
+          <p className="mt-1 text-xs text-faint">
+            No events on record — they may have passed the retention window.
+          </p>
+        ) : (
+          <ul className="mt-2 space-y-1.5">
+            {activityEvents.map((event) => (
+              <li key={event.id} className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="font-mono text-faint">{formatDateTime(event.occurredAt)}</span>
+                <Badge tone={EVENT_TONE[event.eventType]}>{event.eventType}</Badge>
+                {event.wasMove && <span className="text-muted">moved room</span>}
+                {event.ignoredAt !== null && (
+                  <span className="text-faint">
+                    not counted{event.ignoredReason ? ` — ${event.ignoredReason}` : ""}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      <div>
+        <p className="text-xs font-medium">Warnings sent</p>
+        {warnings.length === 0 ? (
+          <p className="mt-1 text-xs text-faint">None — warnings may be off for this server.</p>
+        ) : (
+          <ul className="mt-2 space-y-1.5">
+            {warnings.map((warning) => (
+              <li key={warning.id} className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="font-mono text-faint">{formatDateTime(warning.createdAt)}</span>
+                <span>
+                  leave {warning.leaveCount} of {warning.threshold}
+                </span>
+                <Badge tone={warning.delivery === "NOT_DELIVERED" ? "danger" : "neutral"}>
+                  {warning.delivery}
+                </Badge>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -92,17 +173,17 @@ function ReleaseForm({
     })
       .then(onDone)
       .catch((caught: unknown) => {
-        setError(caught instanceof ApiError ? caught.message : "ปลดระงับไม่สำเร็จ");
+        setError(caught instanceof ApiError ? caught.message : "Failed to release");
         setBusy(false);
       });
   };
 
   return (
-    <div className="mt-3 space-y-3 rounded-lg bg-black/[0.03] p-3 dark:bg-white/[0.04]">
+    <div className="mt-3 space-y-3 rounded-lg bg-canvas p-3">
       <input
         value={reason}
         onChange={(event) => setReason(event.target.value)}
-        placeholder="เหตุผลที่ปลดระงับ (บันทึกลง Audit Log)"
+        placeholder="Reason for releasing (recorded in the audit log)"
         className={inputClass}
       />
 
@@ -110,10 +191,10 @@ function ReleaseForm({
 
       <div className="flex gap-2">
         <Button onClick={submit} disabled={busy || reason.trim().length < 3}>
-          {busy ? "กำลังปลด…" : "ยืนยันปลดระงับ"}
+          {busy ? "Releasing…" : "Confirm release"}
         </Button>
         <Button variant="secondary" onClick={onDone} disabled={busy}>
-          ยกเลิก
+          Cancel
         </Button>
       </div>
     </div>
@@ -124,6 +205,7 @@ export default function CooldownsPage() {
   const { guildId } = useParams<{ guildId: string }>();
   const [status, setStatus] = useState<CooldownStatus>("ACTIVE");
   const [releasingId, setReleasingId] = useState<string | null>(null);
+  const [evidenceId, setEvidenceId] = useState<string | null>(null);
 
   const cooldowns = useApi<{ cooldowns: Cooldown[] }>(
     `/api/guilds/${guildId}/cooldowns?status=${status}`,
@@ -149,8 +231,8 @@ export default function CooldownsPage() {
 
   return (
     <Card
-      title="สมาชิกที่ถูกระงับ"
-      description="ปลดก่อนกำหนดได้ โดยระบบจะคืน permission เดิมและบันทึกผู้กระทำ"
+      title="Suspended members"
+      description="You can release early — the original permission is restored and the actor is recorded"
       actions={
         <div className="flex flex-wrap gap-1">
           {STATUS_TABS.map((tab) => (
@@ -159,8 +241,8 @@ export default function CooldownsPage() {
               onClick={() => setStatus(tab.value)}
               className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
                 status === tab.value
-                  ? "bg-indigo-600 text-white"
-                  : "border border-black/15 hover:bg-black/5 dark:border-white/20 dark:hover:bg-white/10"
+                  ? "bg-accent text-on-accent"
+                  : "border border-line hover:bg-line/40"
               }`}
             >
               {tab.label}
@@ -171,43 +253,56 @@ export default function CooldownsPage() {
     >
       {cooldowns.loading && <Spinner />}
       {cooldowns.error && <ErrorBox message={cooldowns.error.message} />}
-      {!cooldowns.loading && rows.length === 0 && <Empty>ไม่มีรายการในสถานะนี้</Empty>}
+      {!cooldowns.loading && rows.length === 0 && <Empty>No entries with this status</Empty>}
 
-      <ul className="divide-y divide-black/10 dark:divide-white/10">
+      <ul className="divide-y divide-line">
         {rows.map((cooldown) => (
           <li key={cooldown.id} className="py-4 text-sm">
             <div className="flex flex-wrap items-center gap-3">
-              <UserLabel user={cooldown.user} />
+              <UserLabel user={cooldown.user} fallbackId={cooldown.user.id} avatar />
 
-              <span className="text-black/50 dark:text-white/50">
+              <span className="text-muted">
                 🔊 {cooldown.channel.name}
               </span>
 
               {cooldown.status === "ACTIVE" && (
                 <Countdown expiresAt={cooldown.expiresAt} now={now} />
               )}
-              {cooldown.status === "FAILED" && <Badge tone="danger">ล้มเหลว</Badge>}
+              {cooldown.status === "FAILED" && <Badge tone="danger">Failed</Badge>}
 
-              <Badge>ออก {cooldown.triggerLeaveCount} ครั้ง</Badge>
-              <Badge tone="info">คืนเป็น {cooldown.originalConnectState}</Badge>
+              <Badge>{cooldown.triggerLeaveCount} leaves</Badge>
+              <Badge tone="info">Restores to {cooldown.originalConnectState}</Badge>
+
+              <Button
+                variant="secondary"
+                onClick={() =>
+                  setEvidenceId(evidenceId === cooldown.id ? null : cooldown.id)
+                }
+              >
+                {evidenceId === cooldown.id ? "Hide evidence" : "Evidence"}
+              </Button>
 
               {cooldown.status === "ACTIVE" && releasingId !== cooldown.id && (
                 <Button variant="secondary" onClick={() => setReleasingId(cooldown.id)}>
-                  ปลดระงับ
+                  Release
                 </Button>
               )}
             </div>
 
-            <p className="mt-1 text-xs text-black/50 dark:text-white/50">
-              ระงับ {formatDateTime(cooldown.lockedAt)} · ครบกำหนด{" "}
+            <p className="mt-1 text-xs text-muted">
+              Locked {formatDateTime(cooldown.lockedAt)} · ends{" "}
               {formatDateTime(cooldown.expiresAt)} · rule v{cooldown.ruleVersion}
-              {cooldown.releaseReason && ` · เหตุผล: ${cooldown.releaseReason}`}
-              {cooldown.failureReason && ` · ปัญหา: ${cooldown.failureReason}`}
+              {cooldown.releaseReason && ` · reason: ${cooldown.releaseReason}`}
+              {cooldown.failureReason && ` · failure: ${cooldown.failureReason}`}
             </p>
 
-            <p className="mt-0.5 font-mono text-[10px] text-black/30 dark:text-white/30">
+            <p className="mt-0.5 font-mono text-[10px] text-faint">
               user {cooldown.user.id} · channel {cooldown.channel.id}
             </p>
+
+            {evidenceId === cooldown.id && (
+              <Evidence guildId={guildId} cooldownId={cooldown.id} />
+            )}
 
             {releasingId === cooldown.id && (
               <ReleaseForm

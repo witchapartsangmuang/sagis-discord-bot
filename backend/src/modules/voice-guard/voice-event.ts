@@ -1,14 +1,14 @@
 import type { GuildMember, VoiceState } from 'discord.js';
 
 type BaseVoiceEvent = {
-  guildId: string;
-  userId: string;
-  member: GuildMember;
-  /**
-   * Voice session ของ Discord — เปลี่ยนทุกครั้งที่ต่อ voice ใหม่
-   * ใช้แยก event ที่ถูกส่งซ้ำ ออกจากการออกจริงรอบใหม่ (Phase 2 item 5)
-   */
-  sessionId: string | null;
+    guildId: string;
+    userId: string;
+    member: GuildMember;
+    /**
+     * Voice session ของ Discord — เปลี่ยนทุกครั้งที่ต่อ voice ใหม่
+     * ใช้แยก event ที่ถูกส่งซ้ำ ออกจากการออกจริงรอบใหม่ (Phase 2 item 5)
+     */
+    sessionId: string | null;
 };
 
 /**
@@ -18,46 +18,46 @@ type BaseVoiceEvent = {
  * และ **ต้องไม่ถูกนับเป็นการออก**
  */
 export type VoiceEvent =
-  | (BaseVoiceEvent & { type: 'JOIN'; channelId: string })
-  | (BaseVoiceEvent & { type: 'LEAVE'; channelId: string })
-  | (BaseVoiceEvent & { type: 'MOVE'; fromChannelId: string; toChannelId: string })
-  | (BaseVoiceEvent & { type: 'STATE_CHANGE'; channelId: string });
+    | (BaseVoiceEvent & { type: 'JOIN'; channelId: string })
+    | (BaseVoiceEvent & { type: 'LEAVE'; channelId: string })
+    | (BaseVoiceEvent & { type: 'MOVE'; fromChannelId: string; toChannelId: string })
+    | (BaseVoiceEvent & { type: 'STATE_CHANGE'; channelId: string });
 
 export function classifyVoiceState(oldState: VoiceState, newState: VoiceState): VoiceEvent | null {
-  const guildId = newState.guild.id;
+    const guildId = newState.guild.id;
 
-  // ตอน LEAVE ตัว newState.member ยังมาพร้อม payload ของ Discord
-  // จึงไม่ต้องใช้ GuildMembers privileged intent
-  const member = newState.member ?? oldState.member;
-  if (!member) return null;
+    // ตอน LEAVE ตัว newState.member ยังมาพร้อม payload ของ Discord
+    // จึงไม่ต้องใช้ GuildMembers privileged intent
+    const member = newState.member ?? oldState.member;
+    if (!member) return null;
 
-  const base: BaseVoiceEvent = {
-    guildId,
-    userId: member.id,
-    member,
-    sessionId: newState.sessionId ?? oldState.sessionId,
-  };
+    const base: BaseVoiceEvent = {
+        guildId,
+        userId: member.id,
+        member,
+        sessionId: newState.sessionId ?? oldState.sessionId,
+    };
 
-  const from = oldState.channelId;
-  const to = newState.channelId;
+    const from = oldState.channelId;
+    const to = newState.channelId;
 
-  if (from === null && to !== null) {
-    return { ...base, type: 'JOIN', channelId: to };
-  }
+    if (from === null && to !== null) {
+        return { ...base, type: 'JOIN', channelId: to };
+    }
 
-  if (from !== null && to === null) {
-    return { ...base, type: 'LEAVE', channelId: from };
-  }
+    if (from !== null && to === null) {
+        return { ...base, type: 'LEAVE', channelId: from };
+    }
 
-  if (from !== null && to !== null && from !== to) {
-    return { ...base, type: 'MOVE', fromChannelId: from, toChannelId: to };
-  }
+    if (from !== null && to !== null && from !== to) {
+        return { ...base, type: 'MOVE', fromChannelId: from, toChannelId: to };
+    }
 
-  if (from !== null && to !== null) {
-    return { ...base, type: 'STATE_CHANGE', channelId: from };
-  }
+    if (from !== null && to !== null) {
+        return { ...base, type: 'STATE_CHANGE', channelId: from };
+    }
 
-  return null;
+    return null;
 }
 
 /**
@@ -68,14 +68,14 @@ export function classifyVoiceState(oldState: VoiceState, newState: VoiceState): 
  * ถ้าใช้แค่ from → to จะเผลอตัดการกดออกซ้ำเร็ว ๆ ของผู้ใช้จริงทิ้งไปด้วย
  */
 export function voiceEventKey(event: VoiceEvent): string {
-  const transition =
-    event.type === 'MOVE'
-      ? `${event.fromChannelId}->${event.toChannelId}`
-      : event.type === 'LEAVE'
-        ? `${event.channelId}->null`
-        : event.type === 'JOIN'
-          ? `null->${event.channelId}`
-          : `${event.channelId}->${event.channelId}`;
+    const transition =
+        event.type === 'MOVE'
+            ? `${event.fromChannelId}->${event.toChannelId}`
+            : event.type === 'LEAVE'
+                ? `${event.channelId}->null`
+                : event.type === 'JOIN'
+                    ? `null->${event.channelId}`
+                    : `${event.channelId}->${event.channelId}`;
 
-  return `${event.guildId}:${event.userId}:${event.type}:${transition}:${event.sessionId ?? '-'}`;
+    return `${event.guildId}:${event.userId}:${event.type}:${transition}:${event.sessionId ?? '-'}`;
 }

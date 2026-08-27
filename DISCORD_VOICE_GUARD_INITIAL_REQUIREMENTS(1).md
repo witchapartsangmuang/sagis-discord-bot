@@ -199,14 +199,14 @@ AI เป็นส่วนเสริมที่เปิดหรือป�
 
 ```ts
 type VoiceRule = {
-  id: string;
-  guildId: string;
-  channelId: string;
-  windowSeconds: number;       // default 600
-  allowedLeaveCount: number;   // default 3
-  cooldownSeconds: number;     // default 600
-  countChannelMoves: boolean;
-  enabled: boolean;
+    id: string;
+    guildId: string;
+    channelId: string;
+    windowSeconds: number;             // default 600
+    allowedLeaveCount: number;     // default 3
+    cooldownSeconds: number;         // default 600
+    countChannelMoves: boolean;
+    enabled: boolean;
 };
 ```
 
@@ -214,11 +214,11 @@ type VoiceRule = {
 
 ```ts
 type VoiceLeaveEvent = {
-  id: string;
-  guildId: string;
-  channelId: string;
-  userId: string;
-  leftAt: Date;
+    id: string;
+    guildId: string;
+    channelId: string;
+    userId: string;
+    leftAt: Date;
 };
 ```
 
@@ -226,14 +226,14 @@ type VoiceLeaveEvent = {
 
 ```ts
 type VoiceCooldown = {
-  id: string;
-  guildId: string;
-  channelId: string;
-  userId: string;
-  lockedAt: Date;
-  expiresAt: Date;
-  status: "ACTIVE" | "EXPIRED" | "MANUALLY_RELEASED" | "FAILED";
-  originalConnectState: "ALLOW" | "DENY" | "INHERIT";
+    id: string;
+    guildId: string;
+    channelId: string;
+    userId: string;
+    lockedAt: Date;
+    expiresAt: Date;
+    status: "ACTIVE" | "EXPIRED" | "MANUALLY_RELEASED" | "FAILED";
+    originalConnectState: "ALLOW" | "DENY" | "INHERIT";
 };
 ```
 
@@ -241,15 +241,15 @@ type VoiceCooldown = {
 
 ```ts
 type AuditLog = {
-  id: string;
-  guildId: string;
-  channelId?: string;
-  targetUserId?: string;
-  actorUserId?: string;
-  action: string;
-  result: "SUCCESS" | "FAILED";
-  detail?: string;
-  createdAt: Date;
+    id: string;
+    guildId: string;
+    channelId?: string;
+    targetUserId?: string;
+    actorUserId?: string;
+    action: string;
+    result: "SUCCESS" | "FAILED";
+    detail?: string;
+    createdAt: Date;
 };
 ```
 
@@ -257,19 +257,19 @@ type AuditLog = {
 
 ```ts
 type AIRequestLog = {
-  id: string;
-  guildId: string;
-  requestedByUserId: string;
-  feature: "EXPLAIN_LOCK" | "SUMMARIZE" | "ASK_DATA" | "RECOMMEND_RULE";
-  promptVersion: string;
-  model: string;
-  status: "SUCCESS" | "FAILED" | "BLOCKED";
-  inputTokenCount?: number;
-  outputTokenCount?: number;
-  latencyMs?: number;
-  sourceRecordIds: string[];
-  errorCode?: string;
-  createdAt: Date;
+    id: string;
+    guildId: string;
+    requestedByUserId: string;
+    feature: "EXPLAIN_LOCK" | "SUMMARIZE" | "ASK_DATA" | "RECOMMEND_RULE";
+    promptVersion: string;
+    model: string;
+    status: "SUCCESS" | "FAILED" | "BLOCKED";
+    inputTokenCount?: number;
+    outputTokenCount?: number;
+    latencyMs?: number;
+    sourceRecordIds: string[];
+    errorCode?: string;
+    createdAt: Date;
 };
 ```
 
@@ -307,30 +307,30 @@ type AIRequestLog = {
 ```text
 discord-voice-guard/
 ├─ backend/
-│  ├─ src/
-│  │  ├─ api/
-│  │  ├─ bot/
-│  │  ├─ modules/
-│  │  ├─ jobs/
-│  │  ├─ ai/
-│  │  │  ├─ openai-client.ts
-│  │  │  ├─ prompts/
-│  │  │  ├─ schemas/
-│  │  │  ├─ services/
-│  │  │  └─ safety/
-│  │  ├─ database/
-│  │  ├─ shared/
-│  │  ├─ server.ts
-│  │  └─ bot.ts
-│  └─ package.json
+│    ├─ src/
+│    │    ├─ api/
+│    │    ├─ bot/
+│    │    ├─ modules/
+│    │    ├─ jobs/
+│    │    ├─ ai/
+│    │    │    ├─ openai-client.ts
+│    │    │    ├─ prompts/
+│    │    │    ├─ schemas/
+│    │    │    ├─ services/
+│    │    │    └─ safety/
+│    │    ├─ database/
+│    │    ├─ shared/
+│    │    ├─ server.ts
+│    │    └─ bot.ts
+│    └─ package.json
 ├─ frontend/
-│  ├─ src/
-│  │  ├─ app/
-│  │  ├─ components/
-│  │  ├─ features/
-│  │  ├─ services/
-│  │  └─ types/
-│  └─ package.json
+│    ├─ src/
+│    │    ├─ app/
+│    │    ├─ components/
+│    │    ├─ features/
+│    │    ├─ services/
+│    │    └─ types/
+│    └─ package.json
 └─ README.md
 ```
 
@@ -378,14 +378,14 @@ Bot ต้องมี Permission และการตั้งค่าที�
 
 ```mermaid
 flowchart TD
-    UI["Next.js Dashboard"] --> API["Backend API"]
-    API --> AUTH["Authorization + Guild Scope"]
-    AUTH --> DATA["Query trusted data"]
-    DATA --> SAFE["Redaction + Prompt Builder"]
-    SAFE --> OAI["OpenAI Responses API"]
-    OAI --> VALIDATE["Schema Validation"]
-    VALIDATE --> UI
-    VALIDATE --> LOG["AI Audit + Usage Log"]
+        UI["Next.js Dashboard"] --> API["Backend API"]
+        API --> AUTH["Authorization + Guild Scope"]
+        AUTH --> DATA["Query trusted data"]
+        DATA --> SAFE["Redaction + Prompt Builder"]
+        SAFE --> OAI["OpenAI Responses API"]
+        OAI --> VALIDATE["Schema Validation"]
+        VALIDATE --> UI
+        VALIDATE --> LOG["AI Audit + Usage Log"]
 ```
 
 หลักการสำคัญ:
@@ -404,7 +404,7 @@ POST /api/guilds/:guildId/ai/explain-lock
 POST /api/guilds/:guildId/ai/summarize
 POST /api/guilds/:guildId/ai/ask
 POST /api/guilds/:guildId/ai/recommend-rule
-GET  /api/guilds/:guildId/ai/usage
+GET    /api/guilds/:guildId/ai/usage
 POST /api/guilds/:guildId/ai/feedback
 ```
 

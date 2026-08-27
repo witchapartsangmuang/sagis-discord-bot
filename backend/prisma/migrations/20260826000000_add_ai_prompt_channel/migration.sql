@@ -6,4 +6,4 @@
 
 -- Phase 5 — channel เดียวต่อ guild ที่อนุญาตให้พิมพ์ prompt ถาม AI
 ALTER TABLE "GuildSettings"
-  ADD COLUMN IF NOT EXISTS "aiPromptChannelId" TEXT;
+    ADD COLUMN IF NOT EXISTS "aiPromptChannelId" TEXT;

@@ -18,6 +18,8 @@ import {
   getGuildSettings,
   upsertGuildSettings,
 } from '../../modules/settings/guild-settings-service.js';
+import { modelCatalog } from '../../ai/config.js';
+import { findProvider } from '../../ai/provider-registry.js';
 import { defaultRuleValues } from '../../modules/voice-guard/rule-service.js';
 import { parse, snowflakeRegex } from '../lib/validate.js';
 import { requireGuildAccess, requireUser } from '../plugins/auth.js';
@@ -38,6 +40,15 @@ const settingsPatch = z.object({
   aiAllowedRoleIds: z.array(z.string().regex(snowflakeRegex)).max(20).optional(),
   aiMonthlyRequestLimit: z.number().int().min(0).max(1_000_000).nullable().optional(),
   aiLogRetentionDays: z.number().int().min(1).max(365).optional(),
+  /** id ของผู้ให้บริการโมเดล เช่น `gemini` — กำหนดทั้ง endpoint และรูปแบบ API */
+  aiProvider: z.string().min(1).max(40).optional(),
+  /** ค้นเว็บต่อเองเมื่อข้อมูลใน DB ตอบไม่ได้ — ส่งคำถามออกไปยัง search provider */
+  aiWebFallback: z.boolean().optional(),
+  /** DEC-AI-04 — เก็บข้อความ prompt/คำตอบหรือไม่ */
+  aiStorePrompts: z.boolean().optional(),
+  /** DEC-AI-06 — ต้องอยู่ในเพดานของระบบเมื่อเจ้าของระบบตั้งเพดานไว้ */
+  aiAllowedModels: z.array(z.string().min(1).max(100)).max(50).optional(),
+  aiDefaultModel: z.string().min(1).max(100).nullable().optional(),
 });
 
 /** bot user id ไม่เปลี่ยนตลอดอายุ process จึงถามครั้งเดียวพอ */
@@ -216,6 +227,52 @@ export const guildRoutes: FastifyPluginAsync = async (app) => {
       }
     }
 
+    if (body.aiProvider && !findProvider(body.aiProvider)) {
+      return reply.code(400).send({
+        error: 'unknown_provider',
+        message: `ไม่รู้จักผู้ให้บริการ ${body.aiProvider}`,
+      });
+    }
+
+    /**
+     * ตรวจ model กับเพดานของระบบ **เฉพาะเมื่อเจ้าของระบบตั้งเพดานไว้**
+     *
+     * `AI_MODEL_CATALOG` ว่าง = ไม่จำกัด ถ้าเช็คโดยไม่ดูเงื่อนไขนี้ เซ็ตว่างจะทำให้
+     * ทุก model ถูกตัดสินว่า "ไม่อยู่ใน catalog" แล้วบันทึกอะไรไม่ได้เลย
+     *
+     * รายชื่อที่ผู้ดูแลเลือกมาจาก `GET /ai/models` ซึ่งถามผู้ให้บริการสด ๆ อยู่แล้ว
+     * จึงไม่ได้ปล่อยให้พิมพ์ชื่อมั่วเข้ามา
+     */
+    const catalog = modelCatalog();
+
+    if (catalog.length > 0 && body.aiAllowedModels && body.aiAllowedModels.length > 0) {
+      const allowed = new Set(catalog);
+      const unknown = body.aiAllowedModels.filter((model) => !allowed.has(model));
+
+      if (unknown.length > 0) {
+        return reply.code(400).send({
+          error: 'invalid_model',
+          message: `model ไม่อยู่ใน catalog ของระบบ: ${unknown.join(', ')}`,
+        });
+      }
+    }
+
+    /**
+     * default ต้องอยู่ในรายการที่อนุญาต โดยเทียบกับค่าที่ "จะเป็น" หลังบันทึก
+     * ไม่ใช่ค่าปัจจุบัน — ไม่งั้นการส่งทั้งสอง field มาพร้อมกันจะตรวจผิดตัว
+     */
+    if (body.aiDefaultModel) {
+      const current = await getGuildSettings(params.guildId);
+      const allowed = body.aiAllowedModels ?? current.aiAllowedModels;
+
+      if (!allowed.includes(body.aiDefaultModel)) {
+        return reply.code(400).send({
+          error: 'invalid_model',
+          message: 'model เริ่มต้นต้องเป็นหนึ่งในรายการที่อนุญาต',
+        });
+      }
+    }
+
     const saved = await upsertGuildSettings(params.guildId, body);
 
     await recordAudit({
@@ -298,6 +355,51 @@ export const guildRoutes: FastifyPluginAsync = async (app) => {
     });
 
     return reply.send({ alerts });
+  });
+
+  /**
+   * ปิด alert ด้วยมือ
+   *
+   * การ์ด "ปัญหาที่ยังไม่ถูกแก้" บน Overview เดิมปิดเองไม่ได้เลย ผู้ดูแลที่แก้
+   * ปัญหาแล้ว (เช่น ให้ permission bot ครบ) จึงเห็นรายการค้างอยู่ตลอดจนเลิกเชื่อ
+   * ตัวเลขนั้นไปเอง ซึ่งอันตรายกว่าไม่มีการ์ดเลย
+   */
+  app.post('/api/guilds/:guildId/alerts/:alertId/resolve', async (request, reply) => {
+    const params = parse(
+      guildParams.extend({ alertId: z.string().min(1).max(64) }),
+      request.params,
+      reply,
+    );
+    if (!params) return reply;
+
+    const user = await requireGuildAccess(request, reply, params.guildId);
+    if (!user) return reply;
+
+    /**
+     * เงื่อนไข `guildId` อยู่ใน where ไม่ใช่เช็คหลังอ่าน — ผู้ดูแล server A
+     * จึงปิด alert ของ server B ด้วย id ที่เดามาไม่ได้ (FR-AUTH-02)
+     * และ `resolvedAt: null` ทำให้กดซ้ำไม่เขียนทับเวลาที่ปิดครั้งแรก
+     */
+    const updated = await prisma.systemAlert.updateMany({
+      where: { id: params.alertId, guildId: params.guildId, resolvedAt: null },
+      data: { resolvedAt: new Date() },
+    });
+
+    if (updated.count === 0) {
+      return reply
+        .code(404)
+        .send({ error: 'not_found', message: 'ไม่พบ alert นี้ หรือถูกปิดไปแล้ว' });
+    }
+
+    await recordAudit({
+      guildId: params.guildId,
+      actorUserId: user.discordUserId,
+      action: AuditAction.AlertResolved,
+      result: 'SUCCESS',
+      detail: `alertId=${params.alertId}`,
+    });
+
+    return reply.code(204).send();
   });
 
   /** Phase 3 item 9 — Configuration Export */

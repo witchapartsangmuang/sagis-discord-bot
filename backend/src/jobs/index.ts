@@ -12,20 +12,20 @@ const log = logger.child({ component: 'jobs' });
  * ในกรณีที่ยังไม่ได้ใช้ — ทำให้รัน bot ได้โดยไม่ต้องมี Redis
  */
 export async function startBackgroundJobs(client: Client): Promise<JobRunnerHandle> {
-  const redisUrl = env.REDIS_URL;
+    const redisUrl = env.REDIS_URL;
 
-  if (!redisUrl) {
-    return startInProcessScheduler(client);
-  }
+    if (!redisUrl) {
+        return startInProcessScheduler(client);
+    }
 
-  try {
-    const { startQueueRunner } = await import('./cooldown-queue.js');
-    return startQueueRunner(client, redisUrl);
-  } catch (error) {
-    // ต่อ Redis ไม่ได้ต้องไม่ทำให้ bot ปลด cooldown ไม่ได้เลย
-    log.error({ err: error }, 'failed to start BullMQ runner, falling back to in-process scheduler');
-    return startInProcessScheduler(client);
-  }
+    try {
+        const { startQueueRunner } = await import('./cooldown-queue.js');
+        return startQueueRunner(client, redisUrl);
+    } catch (error) {
+        // ต่อ Redis ไม่ได้ต้องไม่ทำให้ bot ปลด cooldown ไม่ได้เลย
+        log.error({ err: error }, 'failed to start BullMQ runner, falling back to in-process scheduler');
+        return startInProcessScheduler(client);
+    }
 }
 
 export type { JobRunnerHandle };

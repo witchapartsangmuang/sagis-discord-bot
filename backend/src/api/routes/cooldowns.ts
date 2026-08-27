@@ -2,8 +2,8 @@ import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { prisma } from '../../database/prisma.js';
 import {
-  resolveChannelNames,
-  resolveUserDisplays,
+    resolveChannelNames,
+    resolveUserDisplays,
 } from '../../modules/discord/display-names.js';
 import { listActivitySince } from '../../modules/voice-guard/activity-tracker.js';
 import { manualUnlock } from '../../modules/voice-guard/manual-unlock.js';
@@ -19,144 +19,144 @@ const cooldownParams = guildParams.extend({ cooldownId: z.string().min(1).max(64
 const releaseBody = z.object({ reason: z.string().min(3).max(300) });
 
 export const cooldownRoutes: FastifyPluginAsync = async (app) => {
-  /** FR-WEB-05 — แสดงสมาชิกที่ถูกระงับและเวลาคงเหลือ */
-  app.get('/api/guilds/:guildId/cooldowns', async (request, reply) => {
-    const params = parse(guildParams, request.params, reply);
-    if (!params) return reply;
+    /** FR-WEB-05 — แสดงสมาชิกที่ถูกระงับและเวลาคงเหลือ */
+    app.get('/api/guilds/:guildId/cooldowns', async (request, reply) => {
+        const params = parse(guildParams, request.params, reply);
+        if (!params) return reply;
 
-    const user = await requireGuildAccess(request, reply, params.guildId);
-    if (!user) return reply;
+        const user = await requireGuildAccess(request, reply, params.guildId);
+        if (!user) return reply;
 
-    const query = parse(
-      z.object({
-        status: z.enum(['ACTIVE', 'EXPIRED', 'MANUALLY_RELEASED', 'FAILED']).optional(),
-        limit: z.coerce.number().int().min(1).max(200).default(50),
-      }),
-      request.query,
-      reply,
-    );
-    if (!query) return reply;
+        const query = parse(
+            z.object({
+                status: z.enum(['ACTIVE', 'EXPIRED', 'MANUALLY_RELEASED', 'FAILED']).optional(),
+                limit: z.coerce.number().int().min(1).max(200).default(50),
+            }),
+            request.query,
+            reply,
+        );
+        if (!query) return reply;
 
-    const cooldowns = await prisma.voiceCooldown.findMany({
-      where: { guildId: params.guildId, status: query.status ?? 'ACTIVE' },
-      orderBy: query.status && query.status !== 'ACTIVE' ? { lockedAt: 'desc' } : { expiresAt: 'asc' },
-      take: query.limit,
+        const cooldowns = await prisma.voiceCooldown.findMany({
+            where: { guildId: params.guildId, status: query.status ?? 'ACTIVE' },
+            orderBy: query.status && query.status !== 'ACTIVE' ? { lockedAt: 'desc' } : { expiresAt: 'asc' },
+            take: query.limit,
+        });
+
+        const now = Date.now();
+
+        // FR-WEB-05 — ผู้ดูแลต้องอ่านออกว่าใครและห้องไหน ไม่ใช่เลข snowflake
+        // resolve ทั้งสองอย่างขนานกัน และมี cache อยู่ในชั้น display-names แล้ว
+        const [channelNames, userDisplays] = await Promise.all([
+            resolveChannelNames(params.guildId),
+            resolveUserDisplays(
+                params.guildId,
+                cooldowns.map((cooldown) => cooldown.userId),
+            ),
+        ]);
+
+        return reply.send({
+            cooldowns: cooldowns.map((cooldown) => ({
+                ...cooldown,
+                remainingSeconds:
+                    cooldown.status === 'ACTIVE'
+                        ? Math.max(0, Math.round((cooldown.expiresAt.getTime() - now) / 1000))
+                        : 0,
+                user: userDisplays.get(cooldown.userId) ?? {
+                    id: cooldown.userId,
+                    displayName: `ผู้ใช้ ${cooldown.userId}`,
+                    avatarUrl: null,
+                    inGuild: false,
+                },
+                channel: {
+                    id: cooldown.channelId,
+                    name: channelNames.get(cooldown.channelId) ?? `ห้องที่ถูกลบแล้ว (${cooldown.channelId})`,
+                },
+            })),
+        });
     });
 
-    const now = Date.now();
+    /**
+     * หลักฐานเบื้องหลัง cooldown หนึ่งใบ
+     *
+     * ใช้ตอบคำถาม "ทำไมคนนี้ถูกระงับ" ด้วย leave event จริงในหน้าต่างเวลาที่ใช้ตัดสิน
+     * เป็นฐานข้อมูลเดียวกับที่ Explain Lock ของ Phase 5 จะเรียกใช้ (AC-AI-02)
+     */
+    app.get('/api/guilds/:guildId/cooldowns/:cooldownId/evidence', async (request, reply) => {
+        const params = parse(cooldownParams, request.params, reply);
+        if (!params) return reply;
 
-    // FR-WEB-05 — ผู้ดูแลต้องอ่านออกว่าใครและห้องไหน ไม่ใช่เลข snowflake
-    // resolve ทั้งสองอย่างขนานกัน และมี cache อยู่ในชั้น display-names แล้ว
-    const [channelNames, userDisplays] = await Promise.all([
-      resolveChannelNames(params.guildId),
-      resolveUserDisplays(
-        params.guildId,
-        cooldowns.map((cooldown) => cooldown.userId),
-      ),
-    ]);
+        const user = await requireGuildAccess(request, reply, params.guildId);
+        if (!user) return reply;
 
-    return reply.send({
-      cooldowns: cooldowns.map((cooldown) => ({
-        ...cooldown,
-        remainingSeconds:
-          cooldown.status === 'ACTIVE'
-            ? Math.max(0, Math.round((cooldown.expiresAt.getTime() - now) / 1000))
-            : 0,
-        user: userDisplays.get(cooldown.userId) ?? {
-          id: cooldown.userId,
-          displayName: `ผู้ใช้ ${cooldown.userId}`,
-          avatarUrl: null,
-          inGuild: false,
-        },
-        channel: {
-          id: cooldown.channelId,
-          name: channelNames.get(cooldown.channelId) ?? `ห้องที่ถูกลบแล้ว (${cooldown.channelId})`,
-        },
-      })),
-    });
-  });
+        const cooldown = await prisma.voiceCooldown.findUnique({ where: { id: params.cooldownId } });
+        if (!cooldown || cooldown.guildId !== params.guildId) {
+            return reply.code(404).send({ error: 'not_found', message: 'ไม่พบ cooldown นี้' });
+        }
 
-  /**
-   * หลักฐานเบื้องหลัง cooldown หนึ่งใบ
-   *
-   * ใช้ตอบคำถาม "ทำไมคนนี้ถูกระงับ" ด้วย leave event จริงในหน้าต่างเวลาที่ใช้ตัดสิน
-   * เป็นฐานข้อมูลเดียวกับที่ Explain Lock ของ Phase 5 จะเรียกใช้ (AC-AI-02)
-   */
-  app.get('/api/guilds/:guildId/cooldowns/:cooldownId/evidence', async (request, reply) => {
-    const params = parse(cooldownParams, request.params, reply);
-    if (!params) return reply;
+        const rule = await resolveRule(cooldown.guildId, cooldown.channelId);
+        const windowStart = new Date(cooldown.lockedAt.getTime() - rule.windowSeconds * 1000);
 
-    const user = await requireGuildAccess(request, reply, params.guildId);
-    if (!user) return reply;
+        const [events, warnings] = await Promise.all([
+            // แสดงทุกเหตุการณ์รวมที่ไม่ถูกนับ เพื่อให้เห็นภาพว่าเกิดอะไรขึ้นจริง
+            listActivitySince({
+                guildId: cooldown.guildId,
+                channelId: cooldown.channelId,
+                userId: cooldown.userId,
+                since: windowStart,
+            }),
+            prisma.voiceWarning.findMany({
+                where: {
+                    guildId: cooldown.guildId,
+                    channelId: cooldown.channelId,
+                    userId: cooldown.userId,
+                    createdAt: { gte: windowStart },
+                },
+                orderBy: { createdAt: 'asc' },
+            }),
+        ]);
 
-    const cooldown = await prisma.voiceCooldown.findUnique({ where: { id: params.cooldownId } });
-    if (!cooldown || cooldown.guildId !== params.guildId) {
-      return reply.code(404).send({ error: 'not_found', message: 'ไม่พบ cooldown นี้' });
-    }
-
-    const rule = await resolveRule(cooldown.guildId, cooldown.channelId);
-    const windowStart = new Date(cooldown.lockedAt.getTime() - rule.windowSeconds * 1000);
-
-    const [events, warnings] = await Promise.all([
-      // แสดงทุกเหตุการณ์รวมที่ไม่ถูกนับ เพื่อให้เห็นภาพว่าเกิดอะไรขึ้นจริง
-      listActivitySince({
-        guildId: cooldown.guildId,
-        channelId: cooldown.channelId,
-        userId: cooldown.userId,
-        since: windowStart,
-      }),
-      prisma.voiceWarning.findMany({
-        where: {
-          guildId: cooldown.guildId,
-          channelId: cooldown.channelId,
-          userId: cooldown.userId,
-          createdAt: { gte: windowStart },
-        },
-        orderBy: { createdAt: 'asc' },
-      }),
-    ]);
-
-    return reply.send({
-      cooldown,
-      ruleAtDecision: { ...rule, version: cooldown.ruleVersion },
-      windowStart,
-      activityEvents: events,
-      warnings,
-    });
-  });
-
-  /** FR-WEB-06 / AC-06 — ผู้ดูแลปลดระงับก่อนกำหนด */
-  app.post('/api/guilds/:guildId/cooldowns/:cooldownId/release', async (request, reply) => {
-    const params = parse(cooldownParams, request.params, reply);
-    if (!params) return reply;
-
-    const user = await requireGuildAccess(request, reply, params.guildId);
-    if (!user) return reply;
-
-    const body = parse(releaseBody, request.body, reply);
-    if (!body) return reply;
-
-    const result = await manualUnlock({
-      cooldownId: params.cooldownId,
-      guildId: params.guildId,
-      actorUserId: user.discordUserId,
-      reason: body.reason,
+        return reply.send({
+            cooldown,
+            ruleAtDecision: { ...rule, version: cooldown.ruleVersion },
+            windowStart,
+            activityEvents: events,
+            warnings,
+        });
     });
 
-    if (result.status === 'NOT_ACTIVE') {
-      return reply
-        .code(409)
-        .send({ error: 'not_active', message: 'cooldown นี้ถูกปิดไปแล้วหรือไม่มีอยู่' });
-    }
+    /** FR-WEB-06 / AC-06 — ผู้ดูแลปลดระงับก่อนกำหนด */
+    app.post('/api/guilds/:guildId/cooldowns/:cooldownId/release', async (request, reply) => {
+        const params = parse(cooldownParams, request.params, reply);
+        if (!params) return reply;
 
-    if (result.status === 'FAILED') {
-      return reply.code(502).send({
-        error: 'discord_error',
-        message: 'คืน permission ไม่สำเร็จ ตรวจสิทธิ์ของ bot แล้วลองอีกครั้ง',
-        detail: result.message,
-      });
-    }
+        const user = await requireGuildAccess(request, reply, params.guildId);
+        if (!user) return reply;
 
-    return reply.send({ status: result.status });
-  });
+        const body = parse(releaseBody, request.body, reply);
+        if (!body) return reply;
+
+        const result = await manualUnlock({
+            cooldownId: params.cooldownId,
+            guildId: params.guildId,
+            actorUserId: user.discordUserId,
+            reason: body.reason,
+        });
+
+        if (result.status === 'NOT_ACTIVE') {
+            return reply
+                .code(409)
+                .send({ error: 'not_active', message: 'cooldown นี้ถูกปิดไปแล้วหรือไม่มีอยู่' });
+        }
+
+        if (result.status === 'FAILED') {
+            return reply.code(502).send({
+                error: 'discord_error',
+                message: 'คืน permission ไม่สำเร็จ ตรวจสิทธิ์ของ bot แล้วลองอีกครั้ง',
+                detail: result.message,
+            });
+        }
+
+        return reply.send({ status: result.status });
+    });
 };

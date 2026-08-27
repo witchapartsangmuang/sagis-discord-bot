@@ -7,25 +7,25 @@ const log = logger.child({ component: 'alert' });
 
 /** Phase 2 item 9 — เหตุการณ์ที่ผู้ดูแลต้องรู้ */
 export const AlertKind = {
-  MissingPermission: 'MISSING_PERMISSION',
-  GatewayDisconnected: 'GATEWAY_DISCONNECTED',
-  GatewayReconnected: 'GATEWAY_RECONNECTED',
-  UnlockRetryExhausted: 'UNLOCK_RETRY_EXHAUSTED',
-  ReconciliationDrift: 'RECONCILIATION_DRIFT',
+    MissingPermission: 'MISSING_PERMISSION',
+    GatewayDisconnected: 'GATEWAY_DISCONNECTED',
+    GatewayReconnected: 'GATEWAY_RECONNECTED',
+    UnlockRetryExhausted: 'UNLOCK_RETRY_EXHAUSTED',
+    ReconciliationDrift: 'RECONCILIATION_DRIFT',
 } as const;
 
 export type AlertKindValue = (typeof AlertKind)[keyof typeof AlertKind];
 
 export type AlertInput = {
-  kind: AlertKindValue;
-  severity: 'INFO' | 'WARNING' | 'CRITICAL';
-  message: string;
-  guildId?: string | null;
-  channelId?: string | null;
-  detail?: string | null;
-  /** ส่งข้อความเข้า notification channel ของ guild ด้วย ถ้าตั้งค่าไว้ */
-  notify?: boolean;
-  client?: Client;
+    kind: AlertKindValue;
+    severity: 'INFO' | 'WARNING' | 'CRITICAL';
+    message: string;
+    guildId?: string | null;
+    channelId?: string | null;
+    detail?: string | null;
+    /** ส่งข้อความเข้า notification channel ของ guild ด้วย ถ้าตั้งค่าไว้ */
+    notify?: boolean;
+    client?: Client;
 };
 
 /**
@@ -34,50 +34,50 @@ export type AlertInput = {
  * ห้าม throw ออกไปข้างนอก — งาน monitoring ต้องไม่ทำให้การบังคับใช้กฎล้ม
  */
 export async function raiseAlert(input: AlertInput): Promise<void> {
-  try {
-    await prisma.systemAlert.create({
-      data: {
-        kind: input.kind,
-        severity: input.severity,
-        message: input.message,
-        guildId: input.guildId ?? null,
-        channelId: input.channelId ?? null,
-        detail: input.detail ?? null,
-      },
-    });
-  } catch (error) {
-    log.error({ err: error, kind: input.kind }, 'failed to persist alert');
-  }
+    try {
+        await prisma.systemAlert.create({
+            data: {
+                kind: input.kind,
+                severity: input.severity,
+                message: input.message,
+                guildId: input.guildId ?? null,
+                channelId: input.channelId ?? null,
+                detail: input.detail ?? null,
+            },
+        });
+    } catch (error) {
+        log.error({ err: error, kind: input.kind }, 'failed to persist alert');
+    }
 
-  if (!input.notify || !input.client || !input.guildId) return;
+    if (!input.notify || !input.client || !input.guildId) return;
 
-  try {
-    const settings = await getGuildSettings(input.guildId);
-    if (!settings.notificationChannelId) return;
+    try {
+        const settings = await getGuildSettings(input.guildId);
+        if (!settings.notificationChannelId) return;
 
-    const channel = await input.client.channels
-      .fetch(settings.notificationChannelId)
-      .catch(() => null);
+        const channel = await input.client.channels
+            .fetch(settings.notificationChannelId)
+            .catch(() => null);
 
-    if (!channel?.isTextBased() || !channel.isSendable()) return;
+        if (!channel?.isTextBased() || !channel.isSendable()) return;
 
-    const prefix = input.severity === 'CRITICAL' ? '🔴' : input.severity === 'WARNING' ? '🟠' : 'ℹ️';
-    const detail = input.detail ? `\n\`\`\`${input.detail}\`\`\`` : '';
+        const prefix = input.severity === 'CRITICAL' ? '🔴' : input.severity === 'WARNING' ? '🟠' : 'ℹ️';
+        const detail = input.detail ? `\n\`\`\`${input.detail}\`\`\`` : '';
 
-    await channel.send(`${prefix} **Voice Guard** — ${input.message}${detail}`);
-  } catch (error) {
-    log.warn({ err: error, kind: input.kind }, 'failed to deliver alert to discord');
-  }
+        await channel.send(`${prefix} **Voice Guard** — ${input.message}${detail}`);
+    } catch (error) {
+        log.warn({ err: error, kind: input.kind }, 'failed to deliver alert to discord');
+    }
 }
 
 /** ปิด alert ประเภทเดียวกันที่ยังค้างอยู่ เช่นเมื่อ gateway กลับมาแล้ว */
 export async function resolveAlerts(kind: AlertKindValue, guildId?: string): Promise<void> {
-  try {
-    await prisma.systemAlert.updateMany({
-      where: { kind, resolvedAt: null, ...(guildId ? { guildId } : {}) },
-      data: { resolvedAt: new Date() },
-    });
-  } catch (error) {
-    log.error({ err: error, kind }, 'failed to resolve alerts');
-  }
+    try {
+        await prisma.systemAlert.updateMany({
+            where: { kind, resolvedAt: null, ...(guildId ? { guildId } : {}) },
+            data: { resolvedAt: new Date() },
+        });
+    } catch (error) {
+        log.error({ err: error, kind }, 'failed to resolve alerts');
+    }
 }

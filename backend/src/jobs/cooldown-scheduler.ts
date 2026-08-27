@@ -9,7 +9,7 @@ const log = logger.child({ component: 'cooldown-scheduler' });
 const RETENTION_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 export type JobRunnerHandle = {
-  stop: () => Promise<void>;
+    stop: () => Promise<void>;
 };
 
 /**
@@ -19,49 +19,49 @@ export type JobRunnerHandle = {
  * เป็นแหล่งความจริง แต่ถ้ารันหลาย instance พร้อมกันควรใช้ BullMQ แทน (DEC-06)
  */
 export function startInProcessScheduler(client: Client): JobRunnerHandle {
-  const intervalMs = env.COOLDOWN_SWEEP_INTERVAL_SECONDS * 1000;
+    const intervalMs = env.COOLDOWN_SWEEP_INTERVAL_SECONDS * 1000;
 
-  let sweeping = false;
-  let stopped = false;
+    let sweeping = false;
+    let stopped = false;
 
-  const sweep = async (): Promise<void> => {
-    // กันรอบซ้อนกันเอง ถ้ารอบก่อนยังคุยกับ Discord ไม่จบ
-    if (sweeping || stopped) return;
-    sweeping = true;
+    const sweep = async (): Promise<void> => {
+        // กันรอบซ้อนกันเอง ถ้ารอบก่อนยังคุยกับ Discord ไม่จบ
+        if (sweeping || stopped) return;
+        sweeping = true;
 
-    try {
-      await sweepDueCooldowns(client);
-    } catch (error) {
-      log.error({ err: error }, 'cooldown sweep failed');
-    } finally {
-      sweeping = false;
-    }
-  };
+        try {
+            await sweepDueCooldowns(client);
+        } catch (error) {
+            log.error({ err: error }, 'cooldown sweep failed');
+        } finally {
+            sweeping = false;
+        }
+    };
 
-  const retention = async (): Promise<void> => {
-    if (stopped) return;
-    try {
-      await runRetention();
-    } catch (error) {
-      log.error({ err: error }, 'retention run failed');
-    }
-  };
+    const retention = async (): Promise<void> => {
+        if (stopped) return;
+        try {
+            await runRetention();
+        } catch (error) {
+            log.error({ err: error }, 'retention run failed');
+        }
+    };
 
-  void sweep();
-  const sweepTimer = setInterval(() => void sweep(), intervalMs);
-  const retentionTimer = setInterval(() => void retention(), RETENTION_INTERVAL_MS);
+    void sweep();
+    const sweepTimer = setInterval(() => void sweep(), intervalMs);
+    const retentionTimer = setInterval(() => void retention(), RETENTION_INTERVAL_MS);
 
-  log.info(
-    { intervalSeconds: env.COOLDOWN_SWEEP_INTERVAL_SECONDS, mode: 'in-process' },
-    'job runner started',
-  );
+    log.info(
+        { intervalSeconds: env.COOLDOWN_SWEEP_INTERVAL_SECONDS, mode: 'in-process' },
+        'job runner started',
+    );
 
-  return {
-    stop: async () => {
-      stopped = true;
-      clearInterval(sweepTimer);
-      clearInterval(retentionTimer);
-      await Promise.resolve();
-    },
-  };
+    return {
+        stop: async () => {
+            stopped = true;
+            clearInterval(sweepTimer);
+            clearInterval(retentionTimer);
+            await Promise.resolve();
+        },
+    };
 }

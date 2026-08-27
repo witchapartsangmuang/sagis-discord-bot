@@ -13,16 +13,16 @@ const log = logger.child({ component: 'sweep' });
  * ทำทีละรายการโดยตั้งใจ เพื่อไม่ยิง Discord API รวดเดียวจนติด rate limit
  */
 export async function sweepDueCooldowns(client: Client): Promise<number> {
-  const due = await findDueCooldowns(new Date());
-  if (due.length === 0) return 0;
+    const due = await findDueCooldowns(new Date());
+    if (due.length === 0) return 0;
 
-  log.info({ count: due.length }, 'releasing expired cooldowns');
+    log.info({ count: due.length }, 'releasing expired cooldowns');
 
-  let released = 0;
-  for (const cooldown of due) {
-    const result = await releaseCooldown({ client, cooldownId: cooldown.id, mode: 'AUTO' });
-    if (result === 'RELEASED' || result === 'CHANNEL_GONE') released += 1;
-  }
+    let released = 0;
+    for (const cooldown of due) {
+        const result = await releaseCooldown({ client, cooldownId: cooldown.id, mode: 'AUTO' });
+        if (result === 'RELEASED' || result === 'CHANNEL_GONE') released += 1;
+    }
 
-  return released;
+    return released;
 }

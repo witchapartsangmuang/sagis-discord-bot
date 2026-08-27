@@ -2,15 +2,15 @@ import { prisma } from '../../database/prisma.js';
 import { localDayAndMinute, type LocalClock } from '../../shared/time.js';
 
 export type ScheduleOverride = {
-  id: string;
-  windowSeconds: number | null;
-  allowedLeaveCount: number | null;
-  cooldownSeconds: number | null;
-  priority: number;
-  note: string | null;
-  dayOfWeek: number;
-  startMinute: number;
-  endMinute: number;
+    id: string;
+    windowSeconds: number | null;
+    allowedLeaveCount: number | null;
+    cooldownSeconds: number | null;
+    priority: number;
+    note: string | null;
+    dayOfWeek: number;
+    startMinute: number;
+    endMinute: number;
 };
 
 /**
@@ -21,23 +21,23 @@ export type ScheduleOverride = {
  * ถ้าไม่เช็คย้อนวันจะทำให้ครึ่งหลังของทุกช่วงข้ามคืนไม่มีผลเลย
  */
 export function matchesClock(schedule: ScheduleOverride, clock: LocalClock): boolean {
-  const { dayOfWeek, minuteOfDay } = clock;
-  const overnight = schedule.startMinute > schedule.endMinute;
+    const { dayOfWeek, minuteOfDay } = clock;
+    const overnight = schedule.startMinute > schedule.endMinute;
 
-  if (schedule.startMinute === schedule.endMinute) return false;
+    if (schedule.startMinute === schedule.endMinute) return false;
 
-  if (!overnight) {
-    return (
-      schedule.dayOfWeek === dayOfWeek &&
-      minuteOfDay >= schedule.startMinute &&
-      minuteOfDay < schedule.endMinute
-    );
-  }
+    if (!overnight) {
+        return (
+            schedule.dayOfWeek === dayOfWeek &&
+            minuteOfDay >= schedule.startMinute &&
+            minuteOfDay < schedule.endMinute
+        );
+    }
 
-  if (schedule.dayOfWeek === dayOfWeek && minuteOfDay >= schedule.startMinute) return true;
+    if (schedule.dayOfWeek === dayOfWeek && minuteOfDay >= schedule.startMinute) return true;
 
-  const previousDay = (dayOfWeek + 6) % 7;
-  return schedule.dayOfWeek === previousDay && minuteOfDay < schedule.endMinute;
+    const previousDay = (dayOfWeek + 6) % 7;
+    return schedule.dayOfWeek === previousDay && minuteOfDay < schedule.endMinute;
 }
 
 /**
@@ -45,38 +45,38 @@ export function matchesClock(schedule: ScheduleOverride, clock: LocalClock): boo
  * และตัดสินด้วย `startMinute` ที่ช้ากว่าเมื่อ priority เท่ากัน เพื่อให้ผลคงที่
  */
 export function pickActiveSchedule(
-  schedules: ScheduleOverride[],
-  clock: LocalClock,
+    schedules: ScheduleOverride[],
+    clock: LocalClock,
 ): ScheduleOverride | null {
-  const matching = schedules.filter((schedule) => matchesClock(schedule, clock));
-  if (matching.length === 0) return null;
+    const matching = schedules.filter((schedule) => matchesClock(schedule, clock));
+    if (matching.length === 0) return null;
 
-  return matching.reduce((best, current) =>
-    current.priority > best.priority ||
-    (current.priority === best.priority && current.startMinute > best.startMinute)
-      ? current
-      : best,
-  );
+    return matching.reduce((best, current) =>
+        current.priority > best.priority ||
+        (current.priority === best.priority && current.startMinute > best.startMinute)
+            ? current
+            : best,
+    );
 }
 
 export async function listSchedules(guildId: string, channelId?: string) {
-  return prisma.scheduledRule.findMany({
-    where: { guildId, ...(channelId ? { channelId } : {}) },
-    orderBy: [{ dayOfWeek: 'asc' }, { startMinute: 'asc' }],
-  });
+    return prisma.scheduledRule.findMany({
+        where: { guildId, ...(channelId ? { channelId } : {}) },
+        orderBy: [{ dayOfWeek: 'asc' }, { startMinute: 'asc' }],
+    });
 }
 
 export async function resolveActiveSchedule(input: {
-  guildId: string;
-  channelId: string;
-  timezone: string;
-  now: Date;
+    guildId: string;
+    channelId: string;
+    timezone: string;
+    now: Date;
 }): Promise<ScheduleOverride | null> {
-  const schedules = await prisma.scheduledRule.findMany({
-    where: { guildId: input.guildId, channelId: input.channelId, enabled: true },
-  });
+    const schedules = await prisma.scheduledRule.findMany({
+        where: { guildId: input.guildId, channelId: input.channelId, enabled: true },
+    });
 
-  if (schedules.length === 0) return null;
+    if (schedules.length === 0) return null;
 
-  return pickActiveSchedule(schedules, localDayAndMinute(input.now, input.timezone));
+    return pickActiveSchedule(schedules, localDayAndMinute(input.now, input.timezone));
 }

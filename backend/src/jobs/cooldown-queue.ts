@@ -29,64 +29,64 @@ const RETENTION_INTERVAL_MS = 6 * 60 * 60 * 1000;
  * การปลดจึงช้ากว่า `expiresAt` ได้ไม่เกิน 1 รอบกวาด (ค่าเริ่มต้น 15 วินาที)
  */
 export function startQueueRunner(client: Client, redisUrl: string): JobRunnerHandle {
-  // BullMQ ต้องการ maxRetriesPerRequest: null และแยก connection ของ queue กับ worker
-  const queueConnection = new Redis(redisUrl, { maxRetriesPerRequest: null });
-  const workerConnection = new Redis(redisUrl, { maxRetriesPerRequest: null });
+    // BullMQ ต้องการ maxRetriesPerRequest: null และแยก connection ของ queue กับ worker
+    const queueConnection = new Redis(redisUrl, { maxRetriesPerRequest: null });
+    const workerConnection = new Redis(redisUrl, { maxRetriesPerRequest: null });
 
-  const queue = new Queue(QUEUE_NAME, { connection: queueConnection });
+    const queue = new Queue(QUEUE_NAME, { connection: queueConnection });
 
-  const worker = new Worker(
-    QUEUE_NAME,
-    async (job) => {
-      if (job.name === JOB_SWEEP) return sweepDueCooldowns(client);
-      if (job.name === JOB_RETENTION) return runRetention();
-      log.warn({ jobName: job.name }, 'unknown job name');
-      return null;
-    },
-    { connection: workerConnection, concurrency: 1 },
-  );
-
-  worker.on('failed', (job, error) => {
-    log.error({ err: error, jobId: job?.id, jobName: job?.name }, 'background job failed');
-  });
-
-  const scheduled = (async () => {
-    // repeat key มาจาก name + repeat options จึงเพิ่มซ้ำได้โดยไม่เกิด job ซ้อน
-    await queue.add(
-      JOB_SWEEP,
-      {},
-      {
-        repeat: { every: env.COOLDOWN_SWEEP_INTERVAL_SECONDS * 1000 },
-        removeOnComplete: true,
-        removeOnFail: 50,
-      },
+    const worker = new Worker(
+        QUEUE_NAME,
+        async (job) => {
+            if (job.name === JOB_SWEEP) return sweepDueCooldowns(client);
+            if (job.name === JOB_RETENTION) return runRetention();
+            log.warn({ jobName: job.name }, 'unknown job name');
+            return null;
+        },
+        { connection: workerConnection, concurrency: 1 },
     );
 
-    await queue.add(
-      JOB_RETENTION,
-      {},
-      { repeat: { every: RETENTION_INTERVAL_MS }, removeOnComplete: true, removeOnFail: 10 },
+    worker.on('failed', (job, error) => {
+        log.error({ err: error, jobId: job?.id, jobName: job?.name }, 'background job failed');
+    });
+
+    const scheduled = (async () => {
+        // repeat key มาจาก name + repeat options จึงเพิ่มซ้ำได้โดยไม่เกิด job ซ้อน
+        await queue.add(
+            JOB_SWEEP,
+            {},
+            {
+                repeat: { every: env.COOLDOWN_SWEEP_INTERVAL_SECONDS * 1000 },
+                removeOnComplete: true,
+                removeOnFail: 50,
+            },
+        );
+
+        await queue.add(
+            JOB_RETENTION,
+            {},
+            { repeat: { every: RETENTION_INTERVAL_MS }, removeOnComplete: true, removeOnFail: 10 },
+        );
+
+        // กวาดทันทีหนึ่งรอบเพื่อเก็บงานที่ค้างจากก่อน restart ไม่ต้องรอครบรอบแรก
+        await queue.add(JOB_SWEEP, {}, { removeOnComplete: true });
+    })();
+
+    void scheduled.catch((error: unknown) => {
+        log.error({ err: error }, 'failed to schedule repeatable jobs');
+    });
+
+    log.info(
+        { intervalSeconds: env.COOLDOWN_SWEEP_INTERVAL_SECONDS, mode: 'bullmq' },
+        'job runner started',
     );
 
-    // กวาดทันทีหนึ่งรอบเพื่อเก็บงานที่ค้างจากก่อน restart ไม่ต้องรอครบรอบแรก
-    await queue.add(JOB_SWEEP, {}, { removeOnComplete: true });
-  })();
-
-  void scheduled.catch((error: unknown) => {
-    log.error({ err: error }, 'failed to schedule repeatable jobs');
-  });
-
-  log.info(
-    { intervalSeconds: env.COOLDOWN_SWEEP_INTERVAL_SECONDS, mode: 'bullmq' },
-    'job runner started',
-  );
-
-  return {
-    stop: async () => {
-      await worker.close();
-      await queue.close();
-      await queueConnection.quit();
-      await workerConnection.quit();
-    },
-  };
+    return {
+        stop: async () => {
+            await worker.close();
+            await queue.close();
+            await queueConnection.quit();
+            await workerConnection.quit();
+        },
+    };
 }

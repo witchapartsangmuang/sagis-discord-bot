@@ -121,23 +121,23 @@ model BotGuild {
 
 /// กฎต่อ Voice Channel — ถ้าไม่มีแถวนี้ ระบบใช้ค่า default จาก env (BR-02)
 model VoiceRule {
-  id                String   @id @default(cuid())
+  id                String  @id @default(cuid())
   guildId           String
   channelId         String
-  windowSeconds     Int      @default(600)
-  allowedLeaveCount Int      @default(3)
-  cooldownSeconds   Int      @default(600)
-  countChannelMoves Boolean  @default(true)
-  enabled           Boolean  @default(true)
+  windowSeconds     Int     @default(600)
+  allowedLeaveCount Int     @default(3)
+  cooldownSeconds   Int     @default(600)
+  countChannelMoves Boolean @default(true)
+  enabled           Boolean @default(true)
   /// เพิ่มทุกครั้งที่กฎถูกแก้ ใช้อ้างอิงใน Explain Lock (AC-AI-02)
-  version           Int      @default(1)
+  version           Int     @default(1)
 
   /// Phase 4B — Progressive Cooldown
   /// เมื่อเปิด จะใช้ `progressiveSteps` แทน `cooldownSeconds` โดยไล่ตามจำนวนครั้ง
   /// ที่ถูกระงับซ้ำในช่วง `escalationResetSeconds` และหยุดที่ step สุดท้ายเป็นเพดาน
-  progressiveEnabled       Boolean @default(false)
-  progressiveSteps         Int[]   @default([300, 600, 1800])
-  escalationResetSeconds   Int     @default(86400)
+  progressiveEnabled     Boolean @default(false)
+  progressiveSteps       Int[]   @default([300, 600, 1800])
+  escalationResetSeconds Int     @default(86400)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -152,11 +152,11 @@ model VoiceRule {
 /// เวลาเก็บเป็นนาทีนับจากเที่ยงคืนตาม timezone ของ guild ไม่ใช่ UTC
 /// เพื่อให้ผู้ดูแลตั้งค่าตามเวลาที่ตัวเองเห็น
 model ScheduledRule {
-  id        String @id @default(cuid())
-  guildId   String
-  channelId String
+  id          String @id @default(cuid())
+  guildId     String
+  channelId   String
   /// 0 = อาทิตย์ ถึง 6 = เสาร์
-  dayOfWeek Int
+  dayOfWeek   Int
   /// ถ้า startMinute > endMinute ถือว่าคร่อมเที่ยงคืน
   startMinute Int
   endMinute   Int
@@ -190,15 +190,15 @@ model ScheduledRule {
 /// เดิมชื่อ `VoiceLeaveEvent` และบันทึกแค่การออก ทำให้ประวัติของสมาชิกที่ถูก
 /// ยกเว้นว่างเปล่าทั้งหมด ซึ่งเป็นข้อมูลที่หายไปโดยไม่มีใครสังเกต
 model VoiceActivityEvent {
-  id        String         @id @default(cuid())
-  guildId   String
-  channelId String
-  userId    String
-  eventType VoiceEventType @default(LEAVE)
+  id         String         @id @default(cuid())
+  guildId    String
+  channelId  String
+  userId     String
+  eventType  VoiceEventType @default(LEAVE)
   /// true เมื่อเหตุการณ์นี้มาจากการย้ายห้อง ไม่ใช่การออกจาก voice ทั้งหมด
-  wasMove   Boolean        @default(false)
+  wasMove    Boolean        @default(false)
   /// เวลาที่เหตุการณ์เกิด — ใช้ทั้งการเข้าและการออก
-  occurredAt DateTime      @default(now())
+  occurredAt DateTime       @default(now())
 
   /// เหตุผลที่ไม่ถูกนำไปนับ — null = นับได้ (เฉพาะ LEAVE/MOVE)
   ignoredAt     DateTime?
@@ -296,10 +296,13 @@ model GuildSettings {
   dmNotificationsEnabled  Boolean  @default(true)
   /// DEC-05 — อายุของ VoiceLeaveEvent ก่อนถูกลบ
   leaveEventRetentionDays Int      @default(60)
-  /// Phase 5 — channel เดียวต่อ guild ที่อนุญาตให้พิมพ์ prompt ถาม AI
+  /// **ไม่ใช้แล้ว** — เคยจำกัดว่า /ai ถามได้ห้องไหน
   ///
-  /// เป็นคอลัมน์เดี่ยวบนตารางที่ guildId เป็น primary key จึงบังคับ
-  /// "1 guild = 1 channel" ได้ด้วยโครงสร้าง ไม่ต้องพึ่งการตรวจใน code
+  /// เลิกบังคับเพราะคำตอบของ /ai เป็น ephemeral คนอื่นไม่เห็นทั้งคำตอบ
+  /// และบรรทัด "used /ai" การจำกัดห้องจึงไม่ได้กันอะไร
+  ///
+  /// คอลัมน์นี้เก็บไว้เพราะการลบคอลัมน์ทำลายข้อมูล และอาจได้ใช้อีก
+  /// ถ้าวันหน้าเพิ่มช่องทางที่อ่านข้อความเหมือน message-based ที่ไม่ใช่ slash command
   aiPromptChannelId       String?
   /// FR-AI-14 — flag ระดับ server แยกจาก flag ระดับระบบ (`AI_ENABLED`)
   ///
@@ -312,22 +315,58 @@ model GuildSettings {
   aiMonthlyRequestLimit   Int?
   /// §11 Privacy — retention ของ AI log ต้องแยกจาก voice event
   aiLogRetentionDays      Int      @default(30)
-  createdAt               DateTime @default(now())
-  updatedAt               DateTime @updatedAt
+
+  /// AC-AI-06 — OpenAI API key ของ guild นี้ เก็บเป็น ciphertext (AES-256-GCM) เท่านั้น
+  ///
+  /// **ห้ามส่งคอลัมน์นี้ออก API ทุกกรณี** — ส่งได้แค่ aiApiKeyLast4
+  /// key ตัวจริงถอดรหัสเฉพาะตอนจะเรียก OpenAI เท่านั้น
+  aiApiKeyCipher   String?
+  /// 4 ตัวท้ายไว้ยืนยันว่าบันทึก key ตัวไหน โดยไม่เปิดเผยทั้ง key
+  aiApiKeyLast4    String?
+  aiApiKeySetAt    DateTime?
+  /// userId ของผู้ดูแลที่บันทึก key ล่าสุด
+  aiApiKeySetBy    String?
+  /// ผู้ให้บริการโมเดลที่ guild นี้เลือก เช่น "gemini", "groq" — null = ใช้ค่าเริ่มต้นของระบบ
+  ///
+  /// กำหนดทั้ง base URL และรูปแบบ API (Responses vs Chat Completions) ซึ่งต่างกัน
+  /// ตามผู้ให้บริการ — Gemini ไม่มี /responses จึงต้องรู้ว่าเป็นเจ้าไหนก่อนเรียก
+  /// true = ถ้าข้อมูลใน DB ตอบไม่ได้ ให้ค้นเว็บต่อเองโดยไม่ต้องเปิดสวิตช์ในคำสั่ง
+  ///
+  /// ปิดไว้เป็นค่าเริ่มต้นเพราะการค้นเว็บส่งคำถามของผู้ใช้ออกไปยัง search provider
+  /// ซึ่งเป็นปลายทางเพิ่ม §11 กำหนดให้ผู้ดูแลต้องรู้ตัวว่าฟีเจอร์ไหนส่งข้อมูลออก
+  /// DEC-AI-04 — true = เก็บข้อความ prompt และคำตอบลง AIPromptTranscript
+  ///
+  /// ปิดไว้เป็นค่าเริ่มต้นตาม DEC-AI-04 ข้อความที่ผู้ใช้พิมพ์อาจมีข้อมูลส่วนบุคคล
+  /// ที่ไม่จำเป็นต่อการคุมงบ จึงต้องให้ผู้ดูแลเลือกเปิดเอง และลบตาม aiLogRetentionDays
+  aiStorePrompts   Boolean   @default(false)
+  aiWebFallback    Boolean   @default(false)
+  aiProvider       String?
+  /// ผู้ให้บริการที่เดาได้จากรูปแบบ key เช่น "Groq" — null = รูปแบบไม่ตรงกับเจ้าที่รู้จัก
+  ///
+  /// เก็บไว้เพื่อให้ Dashboard บอกได้ว่า key ที่บันทึกไว้เป็นของเจ้าไหน โดยไม่ต้อง
+  /// ถอดรหัส ciphertext ตอนแสดงหน้าเว็บ (การถอดรหัสสงวนไว้ตอนจะเรียกโมเดลจริง)
+  aiApiKeyProvider String?
+  /// DEC-AI-06 — model ที่ผู้ดูแล guild อนุญาต ต้องเป็น subset ของ AI_MODEL_CATALOG
+  aiAllowedModels  String[]  @default([])
+  /// model ที่ใช้เมื่อผู้ใช้ไม่ได้ระบุ — ต้องอยู่ใน aiAllowedModels
+  aiDefaultModel   String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
 
 /// Progressive warning ก่อนถึงเกณฑ์ระงับ (Phase 2 item 8)
 model VoiceWarning {
-  id           String          @id @default(cuid())
-  guildId      String
-  channelId    String
-  userId       String
+  id         String          @id @default(cuid())
+  guildId    String
+  channelId  String
+  userId     String
   /// จำนวนครั้งที่ออกตอนถูกเตือน
-  leaveCount   Int
+  leaveCount Int
   /// allowedLeaveCount ของกฎตอนนั้น
-  threshold    Int
-  delivery     WarningDelivery
-  createdAt    DateTime        @default(now())
+  threshold  Int
+  delivery   WarningDelivery
+  createdAt  DateTime        @default(now())
 
   @@index([guildId, channelId, userId, createdAt])
 }
@@ -359,13 +398,13 @@ model SystemAlert {
 /// ส่วนการตรวจสิทธิ์ Manage Guild ใช้ bot token ถามสถานะสมาชิกสด ๆ ทุกครั้ง
 /// จึงตอบ FR-AUTH-01 ได้โดยไม่ต้องเก็บ credential ของผู้ใช้ไว้ในระบบ
 model AdminSession {
-  id            String   @id
+  id            String    @id
   discordUserId String
   username      String
   globalName    String?
   avatarHash    String?
-  createdAt     DateTime @default(now())
-  lastSeenAt    DateTime @default(now())
+  createdAt     DateTime  @default(now())
+  lastSeenAt    DateTime  @default(now())
   expiresAt     DateTime
   revokedAt     DateTime?
 
@@ -421,7 +460,6 @@ model RuleChangeHistory {
   @@index([guildId, channelId, createdAt])
 }
 
-
 // ────────────────────────────────────────────────────────────
 // Phase 5 — AI Foundation (read-only)
 // ────────────────────────────────────────────────────────────
@@ -442,19 +480,57 @@ model AIRequestLog {
   /// เพื่อให้ audit ย้อนหลังและเขียน regression test ได้
   promptVersion String
   schemaVersion String
+  /// id ของผู้ให้บริการที่ใช้ครั้งนั้น เช่น "gemini" — null = log เก่าก่อนมี field นี้
+  ///
+  /// เก็บแยกจาก `model` เพราะชื่อ model ไม่ได้บอกผู้ให้บริการ — `openai/gpt-oss-120b`
+  /// รันอยู่บน Groq ไม่ใช่ OpenAI ถ้าไม่เก็บไว้จะย้อนไม่ได้ว่าเรียกไปที่ไหน
+  provider      String?
   model         String
-
-  latencyMs    Int
-  inputTokens  Int @default(0)
-  outputTokens Int @default(0)
+  latencyMs     Int
+  inputTokens   Int     @default(0)
+  outputTokens  Int     @default(0)
   /// เก็บเป็น micro-USD (1 USD = 1_000_000) เพื่อรวมยอดด้วยจำนวนเต็ม
   /// ไม่ให้ float คลาดเคลื่อนตอนคุมงบ
-  costMicroUsd Int @default(0)
+  costMicroUsd  Int     @default(0)
 
-  status AiRequestStatus
+  status          AiRequestStatus
   /// id ของ record จริงที่ใช้เป็นหลักฐาน — AC-AI-02 ต้องอ้างอิงกลับได้
-  sourceRecordIds String[] @default([])
+  sourceRecordIds String[]        @default([])
   errorCode       String?
+
+  createdAt DateTime @default(now())
+
+  @@index([guildId, createdAt])
+  @@index([guildId, actorUserId, createdAt])
+  @@index([createdAt])
+}
+
+/// DEC-AI-04 — ข้อความ prompt และคำตอบฉบับเต็ม **เก็บเฉพาะเมื่อผู้ดูแลเปิด**
+///
+/// ## ทำไมเป็นตารางแยก ไม่ใช่คอลัมน์ใน AIRequestLog
+///
+/// DEC-AI-04 กำหนดว่าไม่เก็บ prompt/response โดยค่าเริ่มต้น และคอมเมนต์ของ
+/// `AIRequestLog` ระบุว่าถ้าจำเป็นต้องเก็บ ต้องแยกตารางที่มี retention, redaction
+/// และสิทธิ์เข้าถึงของตัวเอง การแยกทำให้:
+///
+/// - ปิดฟีเจอร์แล้วลบข้อความทิ้งได้โดยไม่แตะยอด token กับงบที่ต้องเก็บไว้คุม
+/// - query ที่รวมยอดใช้งาน (ซึ่งรันบ่อย) ไม่ต้องลากข้อความยาว ๆ มาด้วย
+/// - ให้สิทธิ์อ่านตารางนี้แยกจาก log ระดับ metadata ได้ในอนาคต
+///
+/// **ไม่มี foreign key ที่ระดับฐานข้อมูลโดยเจตนา** — `ADD CONSTRAINT IF NOT EXISTS`
+/// ไม่มีใน Postgres ทำให้ migration แบบ idempotent (กฎบังคับ 3) เขียนยากเกินคุ้ม
+/// การ join ทำที่ชั้น application ด้วย `requestLogId`
+model AIPromptTranscript {
+  id           String @id @default(cuid())
+  /// ชี้ไปแถวใน AIRequestLog ที่ถือ model, token, สถานะ ของครั้งเดียวกัน
+  requestLogId String @unique
+  guildId      String
+  actorUserId  String
+
+  /// ข้อความที่ผู้ใช้พิมพ์
+  prompt String
+  /// คำตอบที่แสดงให้ผู้ใช้ — ไม่ใช่ reasoning ซึ่งถูกตัดออกก่อนแล้ว (§4.5)
+  answer String
 
   createdAt DateTime @default(now())
 

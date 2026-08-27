@@ -44,155 +44,174 @@
 ```text
 sagis-discord-bot/
 ├─ .gitignore
-├─ .env                            # สารบัญรวม env ทุก subproject — ไม่เข้า git, ไม่มี process ไหนอ่าน
-├─ .env.example                    # สารบัญรวมแบบค่าว่าง — เข้า git
-├─ package.json                    # root script runner (concurrently)
-├─ PROJECT_STRUCTURE.md            # ← ไฟล์นี้
-├─ AGENTS.md                       # กฎสำหรับ AI agent
-├─ CLAUDE.md                       # ชี้ไปที่ AGENTS.md
+├─ .env                                                        # สารบัญรวม env ทุก subproject — ไม่เข้า git, ไม่มี process ไหนอ่าน
+├─ .env.example                                        # สารบัญรวมแบบค่าว่าง — เข้า git
+├─ package.json                                        # root script runner (concurrently)
+├─ PROJECT_STRUCTURE.md                        # ← ไฟล์นี้
+├─ AGENTS.md                                             # กฎสำหรับ AI agent
+├─ CLAUDE.md                                             # ชี้ไปที่ AGENTS.md
 ├─ DISCORD_VOICE_GUARD_INITIAL_REQUIREMENTS(1).md
 │
 ├─ backend/
-│  ├─ .env.local                   # ไม่เข้า git — คัดลอกจาก .env.example, Bun โหลดให้เอง
-│  ├─ .env.example
-│  ├─ .gitignore
-│  ├─ README.md
-│  ├─ eslint.config.mjs
-│  ├─ package.json
-│  ├─ bun.lockb
-│  ├─ tsconfig.json
-│  ├─ prisma/
-│  │  ├─ schema.prisma             # data model ตามหัวข้อ 6 ของ requirements
-│  │  └─ migrations/               # incremental database migrations
-│  └─ src/
-│     ├─ server.ts                 # entry point: API
-│     ├─ bot.ts                    # entry point: Discord Bot
-│     ├─ api/
-│     │  ├─ app.ts                 # ประกอบ Fastify instance + cors + cookie + routes
-│     │  ├─ lib/
-│     │  │  └─ validate.ts         # zod parse helper (NFR-05)
-│     │  ├─ plugins/
-│     │  │  └─ auth.ts             # requireUser / requireGuildAccess (FR-AUTH-01/02)
-│     │  └─ routes/
-│     │     ├─ health.ts           # GET /health, /ready
-│     │     ├─ auth.ts             # OAuth2 login, callback, logout, me
-│     │     ├─ guilds.ts           # guilds, channels, roles, settings, stats, alerts, export
-│     │     ├─ rules.ts            # rule CRUD + change history
-│     │     ├─ exemptions.ts       # exempt user/role
-│     │     ├─ cooldowns.ts        # active list, evidence, manual release
-│     │     ├─ audit.ts            # audit log + ตัวกรอง
-│     │     ├─ appeals.ts          # คำร้องขอปลดระงับ + review (Phase 4B)
-│     │     ├─ schedules.ts        # Scheduled Rules ตามวันเวลา (Phase 4B)
-│     │     └─ ai.ts               # GET /ai/usage (Phase 5)
-│     ├─ bot/
-│     │  ├─ index.ts               # Gateway bootstrap + intents + gateway monitoring
-│     │  ├─ commands/
-│     │  │  ├─ index.ts            # registry + ลงทะเบียน slash command
-│     │  │  ├─ types.ts
-│     │  │  ├─ helpers.ts          # guard moderator + format กฎ
-│     │  │  ├─ member-commands.ts  # /status /voice-rules /my-voice-history /appeal
-│     │  │  └─ moderator-commands.ts # /voice-status /voice-unlock /appeals /appeal-review
-│     │  └─ events/
-│     │     ├─ voice-state-update.ts
-│     │     ├─ interaction-create.ts
-│     │     └─ guild-lifecycle.ts  # join/update/leave + registry sync
-│     ├─ modules/
-│     │  ├─ voice-guard/
-│     │  │  ├─ voice-event.ts      # แยก JOIN/LEAVE/MOVE/STATE_CHANGE (BR-01)
-│     │  │  ├─ event-dedupe.ts     # กัน event ซ้ำจาก gateway resume
-│     │  │  ├─ pending-evaluation.ts # grace period / network reconnect tolerance
-│     │  │  ├─ moderator-action.ts # ตรวจว่า moderator เป็นผู้ย้าย/ตัดออก
-│     │  │  ├─ rule-service.ts     # ค่ากฎ + upsert + change history (BR-02)
-│     │  │  ├─ schedule-service.ts # เลือกช่วงเวลาที่ทับค่ากฎ (Phase 4B)
-│     │  │  ├─ escalation.ts       # progressive cooldown + เพดาน (Phase 4B)
-│     │  │  ├─ exemption-service.ts # bot/user/role ที่ยกเว้น (FR-BOT-07)
-│     │  │  ├─ leave-tracker.ts    # บันทึกและนับ sliding window
-│     │  │  ├─ permission-service.ts # Connect override ฝั่ง gateway (BR-03, AC-07)
-│     │  │  ├─ channel-resolver.ts # หา voice channel จาก cache/fetch
-│     │  │  ├─ cooldown-service.ts # lock / release + retry backoff (BR-05)
-│     │  │  ├─ manual-unlock.ts    # ปลดจาก Dashboard ผ่าน REST (AC-06)
-│     │  │  ├─ reconciliation.ts   # ปรับสถานะจริงให้ตรง DB ตอน boot (AC-05)
-│     │  │  ├─ warning-service.ts  # progressive warning ก่อนถึงเกณฑ์
-│     │  │  └─ voice-guard.ts      # rule engine orchestrator
-│     │  ├─ audit/
-│     │  │  └─ audit-service.ts    # FR-AUD-01, FR-AUD-02
-│     │  ├─ auth/
-│     │  │  ├─ oauth-service.ts    # Discord OAuth2 flow (scope: identify)
-│     │  │  ├─ session-service.ts  # session opaque id + HMAC
-│     │  │  └─ authorization-service.ts # ตรวจ Manage Guild จาก Discord ทุกครั้ง
-│     │  ├─ discord/
-│     │  │  ├─ discord-rest.ts     # Discord REST client + permission calculation
-│     │  │  ├─ display-names.ts    # แปลง snowflake เป็นชื่อ user/channel พร้อม cache
-│     │  │  └─ guild-registry-service.ts # BotGuild persistence + lifecycle sync
-│     │  ├─ appeals/
-│     │  │  └─ appeal-service.ts   # ยื่น/พิจารณาคำร้อง (Phase 4A/4B)
-│     │  ├─ notifications/
-│     │  │  └─ member-notifier.ts  # DM ตอน lock/unlock (Phase 4A)
-│     │  ├─ monitoring/
-│     │  │  └─ alert-service.ts    # SystemAlert + แจ้งเข้า Discord channel
-│     │  └─ settings/
-│     │     └─ guild-settings-service.ts
-│     ├─ jobs/
-│     │  ├─ index.ts               # เลือก runner ตาม REDIS_URL (DEC-06)
-│     │  ├─ sweep.ts               # ตรรกะปลด cooldown ที่ครบกำหนด
-│     │  ├─ cooldown-scheduler.ts  # in-process runner
-│     │  ├─ cooldown-queue.ts      # BullMQ runner
-│     │  └─ retention-job.ts       # ลบข้อมูลเกินอายุ (DEC-05)
-│     ├─ database/
-│     │  └─ prisma.ts              # Prisma client instance
-│     ├─ ai/                       # AI Assistant — แยกจาก enforcement path
-│     │  ├─ config.ts             # ประตู fail-closed + requireAiConfig (FR-AI-14)
-│     │  ├─ services/
-│     │  │  └─ usage-service.ts   # รวมยอด token/งบจาก AIRequestLog (NFR-AI-03)
-│     │  ├─ prompts/              # (ว่าง) รอ Phase 5
-│     │  ├─ schemas/              # (ว่าง) รอ Phase 5
-│     │  └─ safety/               # (ว่าง) รอ Phase 5
-│     └─ shared/
-│        ├─ env.ts                 # env validation ด้วย zod
-│        ├─ logger.ts              # pino logger กลาง
-│        ├─ permission-bits.ts     # ตรรกะ bit ของ Connect (pure, ใช้ร่วม 2 ทาง)
-│        ├─ time.ts               # แปลง UTC เป็นวัน/นาทีตาม timezone ของ guild
-│        └─ shutdown.ts            # graceful shutdown ใช้ร่วมทั้ง 2 process
+│    ├─ .env.local                                     # ไม่เข้า git — คัดลอกจาก .env.example, Bun โหลดให้เอง
+│    ├─ .env.example
+│    ├─ .gitignore
+│    ├─ README.md
+│    ├─ eslint.config.mjs
+│    ├─ package.json
+│    ├─ bun.lockb
+│    ├─ tsconfig.json
+│    ├─ prisma/
+│    │    ├─ schema.prisma                         # data model ตามหัวข้อ 6 ของ requirements
+│    │    └─ migrations/                             # incremental database migrations
+│    └─ src/
+│         ├─ server.ts                                 # entry point: API
+│         ├─ bot.ts                                        # entry point: Discord Bot
+│         ├─ api/
+│         │    ├─ app.ts                                 # ประกอบ Fastify instance + cors + cookie + routes
+│         │    ├─ lib/
+│         │    │    └─ validate.ts                 # zod parse helper (NFR-05)
+│         │    │    └─ search.ts        # เงื่อนไขค้นหาข้ามหลาย field (แยก enum จาก string)
+│         │    ├─ plugins/
+│         │    │    └─ auth.ts                         # requireUser / requireGuildAccess (FR-AUTH-01/02)
+│         │    └─ routes/
+│         │         ├─ health.ts                     # GET /health, /ready
+│         │         ├─ auth.ts                         # OAuth2 login, callback, logout, me
+│         │         ├─ guilds.ts                     # guilds, channels, roles, settings, stats, alerts, export
+│         │         ├─ rules.ts                        # rule CRUD + change history
+│         │         ├─ exemptions.ts             # exempt user/role
+│         │         ├─ cooldowns.ts                # active list, evidence, manual release
+│         │         ├─ audit.ts                        # audit log + ตัวกรอง
+│         │         ├─ appeals.ts                    # คำร้องขอปลดระงับ + review (Phase 4B)
+│         │         ├─ schedules.ts                # Scheduled Rules ตามวันเวลา (Phase 4B)
+│         │         └─ ai.ts                             # GET /ai/usage + PUT/DELETE /ai/credentials (Phase 5)
+│         ├─ bot/
+│         │    ├─ index.ts                             # Gateway bootstrap + intents + gateway monitoring
+│         │    ├─ commands/
+│         │    │    ├─ index.ts                        # registry + ลงทะเบียน slash command
+│         │    │    ├─ types.ts
+│         │    │    ├─ helpers.ts                    # guard moderator + format กฎ
+│         │    │    ├─ member-commands.ts    # /status /voice-rules /my-voice-history /appeal
+│         │    │    ├─ moderator-commands.ts # /voice-status /voice-unlock /appeals /appeal-review
+│         │    │    └─ ai-commands.ts         # /ai ถามข้อมูล server (FR-AI-08) + autocomplete เลือก model
+│         │    └─ events/
+│         │         ├─ voice-state-update.ts
+│         │         ├─ interaction-create.ts
+│         │         └─ guild-lifecycle.ts    # join/update/leave + registry sync
+│         ├─ modules/
+│         │    ├─ voice-guard/
+│         │    │    ├─ voice-event.ts            # แยก JOIN/LEAVE/MOVE/STATE_CHANGE (BR-01)
+│         │    │    ├─ event-dedupe.ts         # กัน event ซ้ำจาก gateway resume
+│         │    │    ├─ pending-evaluation.ts # grace period / network reconnect tolerance
+│         │    │    ├─ moderator-action.ts # ตรวจว่า moderator เป็นผู้ย้าย/ตัดออก
+│         │    │    ├─ rule-service.ts         # ค่ากฎ + upsert + change history (BR-02)
+│         │    │    ├─ schedule-service.ts # เลือกช่วงเวลาที่ทับค่ากฎ (Phase 4B)
+│         │    │    ├─ escalation.ts             # progressive cooldown + เพดาน (Phase 4B)
+│         │    │    ├─ exemption-service.ts # bot/user/role ที่ยกเว้น (FR-BOT-07)
+│         │    │    ├─ leave-tracker.ts        # บันทึกและนับ sliding window
+│         │    │    ├─ permission-service.ts # Connect override ฝั่ง gateway (BR-03, AC-07)
+│         │    │    ├─ channel-resolver.ts # หา voice channel จาก cache/fetch
+│         │    │    ├─ cooldown-service.ts # lock / release + retry backoff (BR-05)
+│         │    │    ├─ manual-unlock.ts        # ปลดจาก Dashboard ผ่าน REST (AC-06)
+│         │    │    ├─ reconciliation.ts     # ปรับสถานะจริงให้ตรง DB ตอน boot (AC-05)
+│         │    │    ├─ warning-service.ts    # progressive warning ก่อนถึงเกณฑ์
+│         │    │    └─ voice-guard.ts            # rule engine orchestrator
+│         │    ├─ audit/
+│         │    │    └─ audit-service.ts        # FR-AUD-01, FR-AUD-02
+│         │    ├─ auth/
+│         │    │    ├─ oauth-service.ts        # Discord OAuth2 flow (scope: identify)
+│         │    │    ├─ session-service.ts    # session opaque id + HMAC
+│         │    │    └─ authorization-service.ts # ตรวจ Manage Guild จาก Discord ทุกครั้ง
+│         │    ├─ discord/
+│         │    │    ├─ discord-rest.ts         # Discord REST client + permission calculation
+│         │    │    ├─ display-names.ts        # แปลง snowflake เป็นชื่อ user/channel พร้อม cache
+│         │    │    └─ guild-registry-service.ts # BotGuild persistence + lifecycle sync
+│         │    ├─ appeals/
+│         │    │    └─ appeal-service.ts     # ยื่น/พิจารณาคำร้อง (Phase 4A/4B)
+│         │    ├─ notifications/
+│         │    │    └─ member-notifier.ts    # DM ตอน lock/unlock (Phase 4A)
+│         │    ├─ monitoring/
+│         │    │    └─ alert-service.ts        # SystemAlert + แจ้งเข้า Discord channel
+│         │    └─ settings/
+│         │         └─ guild-settings-service.ts
+│         ├─ jobs/
+│         │    ├─ index.ts                             # เลือก runner ตาม REDIS_URL (DEC-06)
+│         │    ├─ sweep.ts                             # ตรรกะปลด cooldown ที่ครบกำหนด
+│         │    ├─ cooldown-scheduler.ts    # in-process runner
+│         │    ├─ cooldown-queue.ts            # BullMQ runner
+│         │    └─ retention-job.ts             # ลบข้อมูลเกินอายุ (DEC-05)
+│         ├─ database/
+│         │    └─ prisma.ts                            # Prisma client instance
+│         ├─ ai/                                             # AI Assistant — แยกจาก enforcement path
+│         │    ├─ config.ts                         # ประตู fail-closed + requireAiConfig (FR-AI-14)
+│         │    ├─ services/
+│         │    │    ├─ usage-service.ts     # รวมยอด token/งบจาก AIRequestLog (NFR-AI-03)
+│         │    │    ├─ responses-client.ts # เรียก Responses API ผ่าน official SDK + ตัด reasoning
+│         │    │    ├─ ask-service.ts            # ด่านสิทธิ์/โควตา → pre-fetch → validate → log
+│         │    │    └─ tavily-client.ts        # ดึงผลค้นหาเอง + ตัดความยาวให้พอดีงบ token
+│         │    ├─ provider-registry.ts  # ทะเบียนผู้ให้บริการ: base URL + apiStyle + รูปแบบ key
+│         │    ├─ prompts/
+│         │    │    ├─ ask-prompt.ts            # system instruction + pre-fetch facts + redaction (§11)
+│         │    │    └─ web-prompt.ts            # instruction โหมดเว็บ + payload สองแหล่งที่แยกป้าย
+│         │    ├─ schemas/
+│         │    │    ├─ ask-schema.ts            # zod + JSON schema ของ structured output (AC-AI-05)
+│         │    │    └─ web-schema.ts            # schema โหมดเว็บ แยก citedWebIds กับ citedRecordIds
+│         │    └─ safety/                             # (ว่าง) รอ moderation ตาม DEC-AI-07
+│         └─ shared/
+│                ├─ env.ts                                 # env validation ด้วย zod
+│                ├─ crypto.ts                            # AES-256-GCM สำหรับ secret ที่ต้องเก็บลง DB (AC-AI-06)
+│                ├─ logger.ts                            # pino logger กลาง
+│                ├─ permission-bits.ts         # ตรรกะ bit ของ Connect (pure, ใช้ร่วม 2 ทาง)
+│                ├─ time.ts                             # แปลง UTC เป็นวัน/นาทีตาม timezone ของ guild
+│                └─ shutdown.ts                        # graceful shutdown ใช้ร่วมทั้ง 2 process
 │
 └─ frontend/
-   ├─ .gitignore
-   ├─ .env.local                   # ไม่เข้า git
-   ├─ .env.example
-   ├─ AGENTS.md                    # generated by next dev
-   ├─ CLAUDE.md
-   ├─ README.md
-   ├─ bun.lockb
-   ├─ eslint.config.mjs
-   ├─ next.config.ts
-   ├─ next-env.d.ts
-   ├─ package.json
-   ├─ postcss.config.mjs
-   ├─ tsconfig.json
-   ├─ public/                      # static assets
-   └─ src/
-      ├─ app/                      # Next.js App Router
-      │  ├─ layout.tsx
-      │  ├─ page.tsx               # เลือก server
-      │  ├─ globals.css
-      │  ├─ favicon.ico
-      │  ├─ login/page.tsx
-      │  └─ guilds/[guildId]/
-      │     ├─ layout.tsx          # nav shell
-      │     ├─ page.tsx            # ภาพรวม + stats + alert
-      │     ├─ channels/page.tsx   # ห้องและกฎ (FR-WEB-03, FR-WEB-04)
-      │     ├─ cooldowns/page.tsx  # ถูกระงับ + manual unlock (FR-WEB-05/06)
-      │     ├─ exemptions/page.tsx
-      │     ├─ audit/page.tsx      # FR-WEB-07
-      │     └─ settings/page.tsx
-      ├─ components/
-      │  ├─ ui.tsx                 # Card, Button, Badge, Field ฯลฯ
-      │  └─ session-menu.tsx       # ชื่อผู้ใช้ + ปุ่มออกจากระบบ (อยู่ทุกหน้า)
-      ├─ hooks/
-      │  └─ use-api.ts             # fetch hook พร้อม credentials
-      └─ lib/
-         ├─ api.ts                 # API client
-         ├─ types.ts               # type ของ API response (แยกจาก backend)
-         └─ format.ts
+     ├─ .gitignore
+     ├─ .env.local                                     # ไม่เข้า git
+     ├─ .env.example
+     ├─ AGENTS.md                                        # generated by next dev
+     ├─ CLAUDE.md
+     ├─ README.md
+     ├─ bun.lockb
+     ├─ eslint.config.mjs
+     ├─ next.config.ts
+     ├─ next-env.d.ts
+     ├─ package.json
+     ├─ postcss.config.mjs
+     ├─ tsconfig.json
+     ├─ public/                                            # static assets
+     └─ src/
+            ├─ app/                                            # Next.js App Router
+            │    ├─ layout.tsx
+            │    ├─ page.tsx                             # เลือก server
+            │    ├─ globals.css
+            │    ├─ favicon.ico
+            │    ├─ login/page.tsx
+            │    └─ guilds/[guildId]/
+            │         ├─ layout.tsx                    # sidebar shell (จัดกลุ่ม + หน้าย่อย) + badge นับ appeal
+            │         ├─ page.tsx                        # ภาพรวม + stats + alert (ปิด alert ได้)
+            │         ├─ channels/
+            │         │    ├─ page.tsx                 # ห้องและกฎ + ประวัติการแก้กฎ (FR-WEB-03/04, Phase 3 item 9)
+            │         │    └─ schedules/page.tsx    # Scheduled Rules ตามวันเวลา (Phase 4B)
+            │         ├─ cooldowns/page.tsx    # ถูกระงับ + manual unlock + หลักฐาน (FR-WEB-05/06)
+            │         ├─ appeals/page.tsx        # พิจารณาคำร้อง (Phase 4B)
+            │         ├─ exemptions/page.tsx
+            │         ├─ audit/page.tsx            # FR-WEB-07
+            │         ├─ ai/page.tsx                 # ตั้งค่า AI + usage/budget (Phase 5)
+            │         ├─ ai/prompts/page.tsx  # ประวัติการใช้ /ai (DEC-AI-04 opt-in)
+            │         └─ settings/page.tsx
+            ├─ components/
+            │    ├─ ui.tsx                                 # Card, Button, Badge, Field, Toggle ฯลฯ
+            │    ├─ channel-select.tsx         # dropdown เลือก text channel (ใช้ทั้ง settings และ ai)
+            │    ├─ user-label.tsx       # แสดงผู้ใช้เป็น "ชื่อ (id)" ใช้ร่วม 3 หน้า
+            │    ├─ filter-bar.tsx       # ค้นหา + ช่วงวันที่ ซิงก์กับ query string (ใช้ร่วม 2 หน้า)
+            │    └─ session-menu.tsx             # ชื่อผู้ใช้ + ปุ่มออกจากระบบ (อยู่ทุกหน้า)
+            ├─ hooks/
+            │    └─ use-api.ts                         # fetch hook พร้อม credentials
+            └─ lib/
+                 ├─ api.ts                                 # API client
+                 ├─ types.ts                             # type ของ API response (แยกจาก backend)
+                 └─ format.ts
 ```
 
 โฟลเดอร์ที่ยังว่างมี `.gitkeep` ไว้ เพื่อล็อกโครงสร้างตาม requirements doc ตั้งแต่ต้น
@@ -282,13 +301,25 @@ FR-AI-01 และ AC-AI-06 ห้าม API key ปรากฏใน browser b
 client log, audit log หรือ prompt — แม้แต่ชื่อ model ก็ต้องให้ frontend ถามผ่าน API
 ไม่ใช่อ่านจาก env ของตัวเอง (NFR-AI-06)
 
+**OpenAI API key ไม่ได้อยู่ใน env** — แต่ละ guild ตั้งของตัวเองผ่าน Dashboard แล้วเก็บเป็น
+ciphertext (AES-256-GCM) ที่คอลัมน์ `GuildSettings.aiApiKeyCipher` ไม่มี fallback ไป key
+ของระบบ เพื่อให้ค่าใช้จ่ายตกที่เจ้าของ server นั้นจริง env จึงเหลือหน้าที่แค่ถือกุญแจ
+เข้ารหัสและ catalog ของ model ที่อนุญาต
+
+สิทธิ์เลือก model แคบลงสามชั้น: รายชื่อที่ผู้ให้บริการเสนอ (กรองด้วย `AI_MODEL_CATALOG` เมื่อตั้งไว้) →
+`GuildSettings.aiAllowedModels` (ผู้ดูแล server ติ๊กเลือก) → ผู้ใช้ใน Discord เลือกได้เฉพาะ
+ที่ผู้ดูแลติ๊กไว้ ชั้นล่างกว้างกว่าชั้นบนไม่ได้ และ `effectiveModels()` กรองซ้ำตอนอ่าน
+เพื่อให้การถอด model ออกจาก catalog มีผลทันทีกับ guild ที่เคยติ๊กไว้
+
 | ตัวแปร | ค่าเริ่มต้น | หน้าที่ |
 |---|---|---|
 | `AI_ENABLED` | `false` | flag ระดับระบบ (FR-AI-14) |
-| `OPENAI_API_KEY` | ว่าง | optional โดยเจตนา — AI ล่มต้องไม่ทำให้ bot boot ไม่ขึ้น (FR-AI-05) |
+| `SECRET_ENCRYPTION_KEY` | ว่าง | hex 64 ตัว (`openssl rand -hex 32`) ใช้เข้ารหัส API key ของแต่ละ guild ก่อนลง DB — **เปลี่ยนค่าแล้ว key ที่บันทึกไว้ถอดไม่ออก** |
+| `OPENAI_BASE_URL` | ว่าง | **override แบบบังคับ ปกติเว้นว่าง** — ปลายทางปกติมาจากผู้ให้บริการที่แต่ละ guild เลือกในหน้า AI |
 | `OPENAI_BASE_URL` | ว่าง | เผื่อ proxy/Azure บังคับ `https://` |
-| `OPENAI_MODEL` | ว่าง | **ไม่มี default โดยเจตนา** — DEC-AI-06 ต้องเลือกจากผลทดสอบเอง |
-| `OPENAI_FALLBACK_MODEL` | ว่าง | model สำรอง (DEC-AI-06) |
+| `AI_MODEL_CATALOG` | ว่าง | **เพดานที่ไม่บังคับ** — ว่าง = อนุญาตทุก model ที่ผู้ให้บริการเสนอ รายชื่อจริงถามสดผ่าน `GET /ai/models` (DEC-AI-06) |
+| `TAVILY_API_KEY` | ว่าง | search API ของโหมด `/ai web:true` — ว่าง = ปิดโหมดค้นเว็บ (free tier 1,000 request/เดือน) |
+| `AI_WEB_SEARCH_DAILY_LIMIT` | `30` | เพดานค้นเว็บต่อวันของ **ทั้งระบบ** กันโควตา Tavily หมดกลางเดือน |
 | `OPENAI_TIMEOUT_MS` | `30000` | NFR-AI-02 |
 | `OPENAI_MAX_RETRIES` | `2` | NFR-AI-02 — ห้าม retry ไม่สิ้นสุด |
 | `AI_MAX_OUTPUT_TOKENS` | `1500` | NFR-AI-03 |
@@ -400,7 +431,7 @@ Prisma จึงต้องใช้ shadow database เพื่อ replay mig
 # 1. แก้ prisma/schema.prisma
 
 # 2. เขียน migration ด้วยมือแบบ idempotent (ADD COLUMN IF NOT EXISTS, CREATE TABLE IF NOT EXISTS)
-#    ที่ prisma/migrations/<timestamp>_<ชื่อ>/migration.sql
+#        ที่ prisma/migrations/<timestamp>_<ชื่อ>/migration.sql
 
 # 3. apply แล้วบันทึกว่า applied โดยไม่ให้ Prisma แตะข้อมูล
 bunx prisma db execute --file prisma/migrations/<ชื่อ>/migration.sql --schema prisma/schema.prisma
@@ -524,6 +555,20 @@ requirements doc วางแผนให้มี `src/features/` และ `sr
 
 | วันที่ | การเปลี่ยนแปลง |
 |---|---|
+| 2026-08-27 | Prompt History และ Audit Log ใช้ pattern ตัวกรองเดียวกัน — เพิ่ม `components/filter-bar.tsx` (ค้นข้ามทุก field + ช่วงวันที่ default วันนี้ + ซิงก์ query string ด้วย `router.replace`) และ `api/lib/search.ts` ที่แยกการเทียบ enum ออกจาก string เพราะ Prisma ใช้ `contains` กับคอลัมน์ enum ไม่ได้ · เพิ่ม `q` ให้ `GET /audit` และ `q`/`from`/`to` ให้ `GET /ai/prompts` |
+| 2026-08-27 | แสดงผู้ใช้เป็น **"ชื่อ (id)"** ทุกที่ — เพิ่ม `components/user-label.tsx` ใช้ร่วมกัน 3 หน้า, ต่อ `resolveUserDisplays` เข้า `GET /ai/prompts` และ `GET /appeals` (เดิมส่ง snowflake ดิบ) และให้หน้า Suspended เลิกใช้สำเนาในไฟล์ตัวเองที่ไม่แสดง id |
+| 2026-08-27 | เมนู **Prompt History** ใต้กลุ่ม Artificial Intelligence — เพิ่ม model `AIPromptTranscript` (ตารางแยกตามที่คอมเมนต์ `AIRequestLog` กำหนด), คอลัมน์ `AIRequestLog.provider` และ `GuildSettings.aiStorePrompts` (ปิดเป็นค่าเริ่มต้นตาม DEC-AI-04), migration `20260827040000_add_prompt_history`, endpoint `GET /ai/prompts`, หน้า `ai/prompts/page.tsx` และให้ retention job ลบ transcript ตาม `aiLogRetentionDays` เดียวกัน |
+| 2026-08-27 | หน้า `/guilds/[guildId]` เปลี่ยนจากแถวแท็บเป็น **sidebar** จัดกลุ่ม Operations / Configuration / System และย้ายหน้าย่อยของ Channels (Rules, Schedules) เข้ามาเป็นรายการย่อยใน sidebar จึงลบ `channels/layout.tsx` ทิ้ง · เลิกจำกัด `max-w-screen-2xl` ที่ layout นี้เพราะ sidebar กินความกว้างไปแล้ว (หน้าเลือก server ยังจำกัดอยู่) |
+| 2026-08-27 | `/ai` ใช้ได้ทุกห้อง — ถอดการจำกัดด้วย `aiPromptChannelId` ทั้งด่านใน command, blocker ใน availability และ field ในหน้า AI เพราะคำตอบเป็น ephemeral คนอื่นไม่เห็นทั้งคำตอบและบรรทัด "used /ai" ข้อจำกัดจึงไม่ได้กันอะไร **คอลัมน์ยังอยู่ใน DB** (ไม่ได้ drop) แต่ไม่มีโค้ดไหนอ่านเพื่อบังคับอีกแล้ว |
+| 2026-08-27 | `/ai` ค้นเว็บต่อเองเมื่อข้อมูลใน DB ตอบไม่ได้ — เพิ่มคอลัมน์ `GuildSettings.aiWebFallback` (ปิดเป็นค่าเริ่มต้น), migration `20260827030000_add_ai_web_fallback`, toggle ในหน้า AI และแยกการเรนเดอร์คำตอบโหมดเว็บเป็น `renderWebAnswer()` เพื่อใช้ซ้ำทั้งกรณีผู้ใช้เปิด `web` เองและกรณี fallback |
+| 2026-08-27 | ผู้ให้บริการโมเดลเป็นค่าระดับ guild เลือกได้จากหน้าเว็บ — เพิ่ม `ai/provider-registry.ts` (base URL + `apiStyle` + รูปแบบ key), คอลัมน์ `GuildSettings.aiProvider`, migration `20260827020000_add_ai_provider`, endpoint `GET /api/ai/providers` และ `GET /ai/models` (ถามรายชื่อสดจากผู้ให้บริการ), รองรับ Chat Completions เพิ่มจาก Responses API เพราะ **Gemini ไม่มี `/responses`** และถอด `ai/provider-detect.ts` ที่ซ้ำกับ registry ออก · หน้า AI ของ Dashboard เขียนใหม่เป็น 4 ขั้นตามลำดับที่ต้องตั้งจริง |
+| 2026-08-27 | ตรวจว่า API key เป็นของผู้ให้บริการเจ้าไหน — เพิ่ม `ai/provider-detect.ts`, คอลัมน์ `GuildSettings.aiApiKeyProvider`, migration `20260827010000_add_ai_key_provider` และการตรวจสองด่านตอนบันทึก key (รูปแบบ + ยิงถามปลายทางจริง) หลังพบว่า key ของ Tavily ถูกบันทึกเป็น key ของโมเดลได้ |
+| 2026-08-27 | โหมดค้นเว็บเปลี่ยนไปดึงผลเอง — เพิ่ม `ai/services/tavily-client.ts`, `ai/prompts/web-prompt.ts`, `ai/schemas/web-schema.ts`, env `TAVILY_API_KEY`/`AI_WEB_SEARCH_DAILY_LIMIT` และถอด `web-search-client.ts` กับ `AI_WEB_SEARCH_MODEL` ออก เพราะ `search_settings` ของ Groq compound คุมขนาดผลค้นหาไม่ได้จึงชน `413` และไม่รองรับ `json_schema` |
+| 2026-08-27 | โหมดค้นเว็บของ `/ai` — เพิ่ม `ai/services/web-search-client.ts`, `askWeb()`, env `AI_WEB_SEARCH_MODEL`, option `web` ใน `/ai` และ feature `ASK_WEB` ใน AIRequestLog โหมดนี้**ไม่ส่งข้อมูลของ guild ออกไป**และไม่มี structured output (compound ไม่รองรับ `json_schema`) |
+| 2026-08-27 | slash command `/ai` (FR-AI-08) — เพิ่ม dependency `openai`, `ai/prompts/ask-prompt.ts`, `ai/schemas/ask-schema.ts`, `ai/services/{responses-client,ask-service}.ts`, `bot/commands/ai-commands.ts`, hook `autocomplete` ใน `CommandDefinition` และ branch รับ autocomplete ใน `interaction-create.ts` |
+| 2026-08-27 | API key ของ AI ย้ายจาก env มาอยู่ระดับ guild — เพิ่ม `shared/crypto.ts` (AES-256-GCM), คอลัมน์ `GuildSettings.aiApiKey*`/`aiAllowedModels`/`aiDefaultModel`, migration `20260827000000_add_guild_ai_credentials`, endpoint `PUT`/`DELETE /ai/credentials`, audit action `AI_CREDENTIAL_SET`/`AI_CREDENTIAL_CLEARED` และ env `SECRET_ENCRYPTION_KEY`/`AI_MODEL_CATALOG` แทน `OPENAI_API_KEY`/`OPENAI_MODEL`/`OPENAI_FALLBACK_MODEL` |
+| 2026-08-27 | Dashboard รับ Phase 4B ที่ backend ทำไว้แล้ว — เพิ่ม `appeals/page.tsx`, `channels/layout.tsx`, `channels/schedules/page.tsx`, `ai/page.tsx` (ย้าย AI ออกจาก Settings), `components/channel-select.tsx`, หลักฐานการระงับในหน้า cooldowns, ประวัติการแก้กฎในหน้า channels และ endpoint `POST /alerts/:alertId/resolve` |
+| 2026-08-27 | Theme UI คุมด้วย token ใน `globals.css` (canvas/surface/line/accent/ink/muted/faint + สีสถานะ) แทนสี hardcode, ข้อความบนหน้าเว็บเป็นภาษาอังกฤษทั้งหมด และทุกหน้าใช้ `max-w-screen-2xl` |
 | 2026-08-26 | backend เปลี่ยนไปรันบน Bun ทั้งหมด — ถอด `tsx` และ `dotenv`, `dev`/`start` ใช้ `bun`, ย้ายไฟล์ env ที่อ่านจริงจาก `backend/.env` เป็น `backend/.env.local` และเพิ่มหัวข้อ Runtime |
 | 2026-08-26 | Phase 5 groundwork — เพิ่ม env 13 ตัวของ AI (fail-closed), `GuildSettings.ai*` 4 field, model `AIRequestLog`/`AIFeedback`, `src/ai/config.ts`, `src/ai/services/usage-service.ts`, `api/routes/ai.ts` และ retention ของ AI log |
 | 2026-08-26 | เพิ่ม `GuildSettings.aiPromptChannelId` (1 channel ต่อ guild), endpoint `GET /text-channels`, `modules/discord/display-names.ts`, `components/session-menu.tsx` และ baseline migration `0_init` พร้อมขั้นตอน Migration ที่ห้ามใช้ `migrate dev` |
