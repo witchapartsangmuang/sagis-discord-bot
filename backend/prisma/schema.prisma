@@ -351,6 +351,22 @@ model GuildSettings {
   /// model ที่ใช้เมื่อผู้ใช้ไม่ได้ระบุ — ต้องอยู่ใน aiAllowedModels
   aiDefaultModel   String?
 
+  /// flag ระดับ server ของฟีเจอร์เพลง แยกจาก flag ระดับระบบ (`MUSIC_ENABLED`)
+  ///
+  /// ปิดไว้เป็นค่าเริ่มต้นเพราะการเล่นเพลงพา bot เข้าไปอยู่ในห้อง voice ที่มันเฝ้ากฎอยู่
+  /// ผู้ดูแลแต่ละ server ต้องเลือกเปิดเอง ไม่ใช่ได้มาเพราะเจ้าของระบบเปิดสวิตช์ใหญ่
+  musicEnabled            Boolean  @default(false)
+  /// role ที่สั่งเพลงได้ ว่าง = ทุกคนที่อยู่ในห้อง voice นั้นสั่งได้
+  ///
+  /// ต่างจาก `aiAllowedRoleIds` ที่ว่าง = เฉพาะ Manage Server เพราะเพลงเป็นกิจกรรม
+  /// ร่วมของห้อง ไม่ใช่ข้อมูลการลงโทษที่ต้องหวง — ค่าเริ่มต้นจึงเปิดกว้างกว่า
+  musicAllowedRoleIds     String[] @default([])
+  /// เพดานความยาวต่อเพลงของ server นี้ null = ใช้ค่าของระบบ
+  ///
+  /// เก็บเป็น nullable แทนการใส่ค่าเริ่มต้นซ้ำกับ env เพื่อให้การแก้เพดานของระบบ
+  /// มีผลกับ server ที่ไม่ได้ตั้งค่าเองทันที ไม่ใช่ค้างค่าที่คัดลอกไว้ตอนสร้างแถว
+  musicMaxDurationSeconds Int?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }

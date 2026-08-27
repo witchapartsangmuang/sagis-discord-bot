@@ -44,6 +44,12 @@ export type GuildSettingsView = {
     aiApiKeySetBy: string | null;
     /** ผู้ให้บริการที่เดาได้จากรูปแบบ key — null = รูปแบบไม่ตรงกับเจ้าที่รู้จัก */
     aiApiKeyProvider: string | null;
+    /** flag ระดับ server ของฟีเจอร์เพลง แยกจาก `MUSIC_ENABLED` ของระบบ */
+    musicEnabled: boolean;
+    /** ว่าง = ทุกคนที่อยู่ในห้อง voice นั้นสั่งเพลงได้ */
+    musicAllowedRoleIds: string[];
+    /** null = ใช้เพดานความยาวของระบบ */
+    musicMaxDurationSeconds: number | null;
 };
 
 /** field ที่แก้ผ่าน `PATCH /settings` ได้ — ไม่รวม credential โดยเจตนา */
@@ -65,6 +71,9 @@ export type GuildSettingsPatch = Partial<
         | 'aiProvider'
         | 'aiAllowedModels'
         | 'aiDefaultModel'
+        | 'musicEnabled'
+        | 'musicAllowedRoleIds'
+        | 'musicMaxDurationSeconds'
     >
 >;
 
@@ -83,6 +92,9 @@ const DEFAULTS = {
     aiProvider: null,
     aiAllowedModels: [] as string[],
     aiDefaultModel: null,
+    musicEnabled: false,
+    musicAllowedRoleIds: [] as string[],
+    musicMaxDurationSeconds: null,
 } as const;
 
 type SettingsRow = NonNullable<Awaited<ReturnType<typeof prisma.guildSettings.findUnique>>>;
@@ -111,6 +123,10 @@ function toView(guildId: string, row: SettingsRow | null): GuildSettingsView {
         aiApiKeySetAt: row?.aiApiKeySetAt ?? null,
         aiApiKeySetBy: row?.aiApiKeySetBy ?? null,
         aiApiKeyProvider: row?.aiApiKeyProvider ?? null,
+        musicEnabled: row?.musicEnabled ?? DEFAULTS.musicEnabled,
+        musicAllowedRoleIds: row?.musicAllowedRoleIds ?? DEFAULTS.musicAllowedRoleIds,
+        musicMaxDurationSeconds:
+            row?.musicMaxDurationSeconds ?? DEFAULTS.musicMaxDurationSeconds,
     };
 }
 

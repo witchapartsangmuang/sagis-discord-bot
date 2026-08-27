@@ -49,6 +49,18 @@ const settingsPatch = z.object({
   /** DEC-AI-06 — ต้องอยู่ในเพดานของระบบเมื่อเจ้าของระบบตั้งเพดานไว้ */
   aiAllowedModels: z.array(z.string().min(1).max(100)).max(50).optional(),
   aiDefaultModel: z.string().min(1).max(100).nullable().optional(),
+  /** flag ระดับ server ของฟีเจอร์เพลง — ยังต้องเปิด `MUSIC_ENABLED` ที่ระบบด้วย */
+  musicEnabled: z.boolean().optional(),
+  /** ว่าง = ทุกคนที่อยู่ในห้อง voice นั้นสั่งเพลงได้ */
+  musicAllowedRoleIds: z.array(z.string().regex(snowflakeRegex)).max(20).optional(),
+  /**
+   * null = ใช้เพดานของระบบ
+   *
+   * ไม่ตรวจว่าเกินเพดานระบบตรงนี้ เพราะ `effectiveMaxDurationSeconds()` บีบด้วย
+   * `Math.min()` ตอนใช้จริงอยู่แล้ว — ถ้าตรวจที่นี่ด้วย ค่าที่ผู้ดูแลเคยตั้งไว้จะ
+   * กลายเป็นค่าที่บันทึกไม่ได้อีกทันทีที่เจ้าของระบบลดเพดานลง
+   */
+  musicMaxDurationSeconds: z.number().int().min(30).max(21_600).nullable().optional(),
 });
 
 /** bot user id ไม่เปลี่ยนตลอดอายุ process จึงถามครั้งเดียวพอ */

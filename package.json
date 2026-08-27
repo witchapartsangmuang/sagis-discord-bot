@@ -5,7 +5,7 @@
     "description": "SAGIS-DISCORD-BOT — root scripts สำหรับรัน backend และ frontend พร้อมกัน",
     "scripts": {
         "dev": "concurrently -k -n api,bot,web -c blue,magenta,cyan \"bun run dev:api\" \"bun run dev:bot\" \"bun run dev:web\"",
-        "dev:api": "cd backend && bun run dev",
+        "dev:api": "cd backend && bun run dev:server",
         "dev:bot": "cd backend && bun run dev:bot",
         "dev:web": "cd frontend && bun run dev",
 

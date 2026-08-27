@@ -93,7 +93,8 @@ sagis-discord-bot/
 │         │    │    ├─ helpers.ts                    # guard moderator + format กฎ
 │         │    │    ├─ member-commands.ts    # /status /voice-rules /my-voice-history /appeal
 │         │    │    ├─ moderator-commands.ts # /voice-status /voice-unlock /appeals /appeal-review
-│         │    │    └─ ai-commands.ts         # /ai ถามข้อมูล server (FR-AI-08) + autocomplete เลือก model
+│         │    │    ├─ ai-commands.ts         # /ai ถามข้อมูล server (FR-AI-08) + autocomplete เลือก model
+│         │    │    └─ music-commands.ts    # /play /skip /stop /queue (Phase 7)
 │         │    └─ events/
 │         │         ├─ voice-state-update.ts
 │         │         ├─ interaction-create.ts
@@ -132,6 +133,11 @@ sagis-discord-bot/
 │         │    │    └─ member-notifier.ts    # DM ตอน lock/unlock (Phase 4A)
 │         │    ├─ monitoring/
 │         │    │    └─ alert-service.ts        # SystemAlert + แจ้งเข้า Discord channel
+│         │    ├─ music/                                 # Phase 7 — เล่นเสียงจาก YouTube
+│         │    │    ├─ config.ts                        # availability + สิทธิ์ + เพดาน + ตรวจ binary ตอน boot
+│         │    │    ├─ resolver.ts                    # yt-dlp metadata + ท่อ yt-dlp→ffmpeg→Ogg/Opus
+│         │    │    ├─ queue.ts                         # คิวต่อ guild เก็บใน memory ไม่ลง DB
+│         │    │    └─ player.ts                        # ที่เดียวที่ถือ VoiceConnection + เดินคิว
 │         │    └─ settings/
 │         │         └─ guild-settings-service.ts
 │         ├─ jobs/
@@ -235,11 +241,18 @@ sagis-discord-bot/
 
 ### ไฟล์ไหนถูกอ่านจริง
 
-`.env` ที่ root เป็น **สารบัญรวม ไม่มี process ไหนอ่าน** — มีไว้ให้เห็นภาพรวมตัวแปรทั้งโปรเจกต์ในที่เดียว
+`.env` ที่ root เป็น **สารบัญรวม ไม่มี process ไหนอ่านเป็นแหล่งค่าของตัวเอง** — มีไว้ให้เห็นภาพรวมตัวแปรทั้งโปรเจกต์ในที่เดียว
+
+**แต่ Bun โหลดมันจริงตอนรัน script ที่ root** — `bun run dev` ที่ root มี cwd เป็น root
+Bun จึงโหลด `.env` เข้า `process.env` แล้ว **ส่งต่อเป็น environment ให้ลูกทุกตัวที่
+`concurrently` spawn** รวมถึง `next dev` ด้วย ตัวแปรที่ชื่อชนกันข้าม subproject จะรั่วข้ามกัน
+ที่นี่ — `PORT=3001` ของ API เคยทำให้ `next dev` ไปยึด 3001 แล้ว API เด้ง `EADDRINUSE`
+และ `concurrently -k` ก็ฆ่า bot ตามไปด้วย จึงต้องปักพอร์ตของ frontend ด้วย `-p 3000`
+ที่ script ตรง ๆ ไม่พึ่ง `PORT` ที่ inherit มา
 
 | ไฟล์ | ใครอ่าน | เข้า git |
 |---|---|:---:|
-| `.env` | ไม่มีใครอ่าน — สารบัญรวม มีค่าจริง | ไม่ |
+| `.env` | สารบัญรวม มีค่าจริง — ไม่มีใครอ่านเป็นแหล่งค่าของตัวเอง แต่ Bun โหลดตอนรัน script ที่ root แล้วส่งต่อให้ลูก | ไม่ |
 | `.env.example` | ไม่มีใครอ่าน — สารบัญรวม ค่าว่าง | ใช่ |
 | `backend/.env.local` | Bun โหลดจาก cwd ให้เอง แล้ว `backend/src/shared/env.ts` validate ด้วย zod | ไม่ |
 | `backend/.env.example` | ต้นแบบของ backend | ใช่ |
@@ -328,6 +341,12 @@ ciphertext (AES-256-GCM) ที่คอลัมน์ `GuildSettings.aiApiKeyC
 | `AI_RATE_LIMIT_PER_USER_HOURLY` | `20` | NFR-AI-03 |
 | `AI_RATE_LIMIT_PER_GUILD_DAILY` | `200` | NFR-AI-03 |
 | `AI_LOG_RETENTION_DAYS` | `30` | หัวข้อ 11 — แยกจาก retention ของ voice event |
+| `MUSIC_ENABLED` | `false` | flag ระดับระบบของฟีเจอร์เพลง — ยังต้องเปิด `musicEnabled` ระดับ guild อีกชั้น |
+| `MUSIC_YTDLP_PATH` | — | พาธเต็มของ `yt-dlp.exe` — **ไม่พึ่ง `PATH`** โดยเจตนา |
+| `MUSIC_FFMPEG_PATH` | — | พาธเต็มของ `ffmpeg.exe` — พาธของ winget มีเลข build ปนอยู่ ต้องแก้ค่านี้ทุกครั้งที่อัปเดต binary |
+| `MUSIC_MAX_DURATION_SECONDS` | `600` | เพดานความยาวต่อเพลง ตรวจ**ก่อน** spawn ffmpeg |
+| `MUSIC_MAX_QUEUE_SIZE` | `50` | เพดานจำนวนเพลงในคิวต่อ guild |
+| `MUSIC_IDLE_DISCONNECT_SECONDS` | `120` | ออกจากห้องเองเมื่อคิวหมด |
 
 Frontend
 
@@ -347,16 +366,22 @@ Bot และ API อยู่ใน codebase เดียวกันแต่�
 
 | Entry point | ไฟล์ | Port | หมายเหตุ |
 |---|---|---|---|
-| API | `src/server.ts` | 3001 | REST API สำหรับ Dashboard |
+| API | `src/server.ts` | 3001 | REST API สำหรับ Dashboard — มาจาก `PORT` |
 | Bot | `src/bot.ts` | — | Long-running Gateway process ตาม NFR-01 |
+| Dashboard | `frontend/` (`next dev`) | 3000 | ปักด้วย `-p 3000` ที่ script ไม่ใช่ `PORT` — ดู [Environment Variables](#environment-variables) |
 
 ### Runtime
 
 backend รันบน **Bun** ทั้ง dev และ production — **เครื่องพัฒนาไม่ต้องมี Node.js**
 
-`dev` / `dev:bot` ใช้ `bun --watch` รัน TypeScript ตรง ๆ ส่วน `build` ยังใช้ `tsc` อยู่
-เพื่อให้ยังได้ type check เต็มรูปแบบ ไม่ใช่แค่ strip type ทิ้ง แล้ว `start` / `start:bot`
-รัน output ใน `dist/` ด้วย `bun`
+`dev:server` / `dev:bot` ใช้ `bun --watch` รัน TypeScript ตรง ๆ ส่วน `dev` เอาสองตัวนี้
+มารวมใน terminal เดียวด้วย `concurrently` ส่วน `build` ยังใช้ `tsc` อยู่เพื่อให้ยังได้
+type check เต็มรูปแบบ ไม่ใช่แค่ strip type ทิ้ง แล้ว `start` / `start:bot` รัน output
+ใน `dist/` ด้วย `bun`
+
+**port ไม่ได้มาจาก argv** — ไม่มีที่ไหนใน `src/` อ่าน `process.argv` เลย API ฟังตาม
+`env.HOST`/`env.PORT` ทางเดียว และ Bot ไม่ได้เปิด port ใด ๆ การใส่ flag อย่าง `-p 3001`
+ต่อท้าย script จึงไม่มีผล ต้องแก้ที่ไฟล์ env แทน
 
 **ห้ามใส่ `tsx` หรือ `ts-node` กลับเข้ามา** — CLI ของเครื่องมือกลุ่มนี้ spawn process ลูก
 ด้วย `process.execPath` แล้วส่ง flag ของ Node (`--import file:///…/loader.mjs`) ตามไปด้วย
@@ -376,6 +401,7 @@ backend รันบน **Bun** ทั้ง dev และ production — **เ�
 | `src/modules/discord/` | Discord REST client สำหรับ API process ที่ไม่มี gateway | Phase 3 เสร็จ |
 | `src/modules/audit/` | Audit Log — เขียนแบบไม่ throw ออกไปกระทบ enforcement | ใช้งานได้ |
 | `src/modules/monitoring/` | SystemAlert + แจ้งผู้ดูแลเข้า Discord channel | Phase 2 เสร็จ |
+| `src/modules/music/` | เล่นเสียงจาก YouTube ในห้อง voice | Phase 7 |
 | `src/modules/settings/` | ตั้งค่าระดับ guild | Phase 2 เสร็จ |
 | `src/jobs/` | Background job — auto unlock, retention | in-process หรือ BullMQ |
 | `src/database/` | Prisma client + query helper | มี client แล้ว |
@@ -497,7 +523,8 @@ requirements doc วางแผนให้มี `src/features/` และ `sr
 
 | Script | ทำอะไร |
 |---|---|
-| `dev` / `dev:bot` | รัน API / Bot พร้อม watch mode ด้วย `bun --watch` |
+| `dev` | รัน API + Bot พร้อมกันใน terminal เดียวผ่าน `concurrently` (prefix `api` / `bot`) |
+| `dev:server` / `dev:bot` | รันแยกทีละ process พร้อม watch mode ด้วย `bun --watch` |
 | `build` | compile TypeScript ไปที่ `dist/` ด้วย `tsc` |
 | `start` / `start:bot` | รัน build output ด้วย `bun` |
 | `typecheck` | `tsc --noEmit` |
@@ -555,6 +582,9 @@ requirements doc วางแผนให้มี `src/features/` และ `sr
 
 | วันที่ | การเปลี่ยนแปลง |
 |---|---|
+| 2026-08-27 | Phase 7 — เล่นเสียงจาก YouTube ในห้อง voice · เพิ่ม dependency `@discordjs/voice` + `libsodium-wrappers`, โฟลเดอร์ `modules/music/` (`config.ts`, `resolver.ts`, `queue.ts`, `player.ts`), `bot/commands/music-commands.ts` (`/play` `/skip` `/stop` `/queue`), env `MUSIC_*` 6 ตัว, คอลัมน์ `GuildSettings.musicEnabled`/`musicAllowedRoleIds`/`musicMaxDurationSeconds` และ migration `20260827050000_add_music_settings` · **ไม่ต้องมี native addon** เพราะให้ ffmpeg คาย Ogg/Opus แล้วส่ง `StreamType.OggOpus` ซึ่ง spike พิสูจน์แล้วว่ารันบน Bun ได้ (voice server เลือก `aead_aes256_gcm_rtpsize` ที่ `node:crypto` ของ Bun มีให้ครบ) · `voice-state-update.ts` ตัด event ของ bot ทิ้งก่อนเข้า rule engine เพราะ `onJoin()` เขียน `VoiceActivity` ก่อนที่ใครจะเช็ค exemption ทำให้ประวัติมีขยะปนทุกครั้งที่ bot เข้าออกห้อง |
+| 2026-08-27 | backend เพิ่ม script `dev:server` และเปลี่ยน `dev` ให้รัน API + Bot พร้อมกันด้วย `concurrently` (เพิ่มเป็น devDependency ของ backend) — root `dev:api` ชี้ไป `dev:server` แทน `dev` เพื่อไม่ให้ bot ขึ้นซ้อนสองตัว |
+| 2026-08-27 | `bun run dev` ที่ root ใช้งานได้อีกครั้ง — ปักพอร์ต frontend เป็น `-p 3000` ที่ `dev`/`start` ของ `frontend/package.json` หลังพบว่า Bun โหลด `.env` ที่ root (cwd) แล้วส่ง `PORT=3001` ต่อให้ `next dev` ที่ `concurrently` spawn ทำให้ Next ยึด 3001 ก่อน API แล้ว API เด้ง `EADDRINUSE` และ `-k` ก็ฆ่า bot ตามไปด้วย จน `/ai` ขึ้น "The application did not respond" · แก้คำอธิบาย root `.env` ในหัวข้อ Environment Variables ที่เคยระบุว่าไม่มี process ไหนอ่าน และเพิ่มแถว Dashboard ในตาราง Entry Points |
 | 2026-08-27 | Prompt History และ Audit Log ใช้ pattern ตัวกรองเดียวกัน — เพิ่ม `components/filter-bar.tsx` (ค้นข้ามทุก field + ช่วงวันที่ default วันนี้ + ซิงก์ query string ด้วย `router.replace`) และ `api/lib/search.ts` ที่แยกการเทียบ enum ออกจาก string เพราะ Prisma ใช้ `contains` กับคอลัมน์ enum ไม่ได้ · เพิ่ม `q` ให้ `GET /audit` และ `q`/`from`/`to` ให้ `GET /ai/prompts` |
 | 2026-08-27 | แสดงผู้ใช้เป็น **"ชื่อ (id)"** ทุกที่ — เพิ่ม `components/user-label.tsx` ใช้ร่วมกัน 3 หน้า, ต่อ `resolveUserDisplays` เข้า `GET /ai/prompts` และ `GET /appeals` (เดิมส่ง snowflake ดิบ) และให้หน้า Suspended เลิกใช้สำเนาในไฟล์ตัวเองที่ไม่แสดง id |
 | 2026-08-27 | เมนู **Prompt History** ใต้กลุ่ม Artificial Intelligence — เพิ่ม model `AIPromptTranscript` (ตารางแยกตามที่คอมเมนต์ `AIRequestLog` กำหนด), คอลัมน์ `AIRequestLog.provider` และ `GuildSettings.aiStorePrompts` (ปิดเป็นค่าเริ่มต้นตาม DEC-AI-04), migration `20260827040000_add_prompt_history`, endpoint `GET /ai/prompts`, หน้า `ai/prompts/page.tsx` และให้ retention job ลบ transcript ตาม `aiLogRetentionDays` เดียวกัน |

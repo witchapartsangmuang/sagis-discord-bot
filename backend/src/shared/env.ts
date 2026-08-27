@@ -201,6 +201,46 @@ const envSchema = z.object({
 
     /** §11 Privacy — retention ของ AI log ต้องแยกจาก voice event */
     AI_LOG_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+
+    // ── Phase 7: Music (เล่นเสียงจาก YouTube)
+    //
+    // แยกสวิตช์ออกจาก rule engine ทั้งหมดโดยเจตนา — NFR-01 กำหนดว่า bot ต้องอยู่ยาว
+    // และการบังคับใช้กฎห้ามล้มเพราะฟีเจอร์อื่น กลุ่มนี้จึงปิดไว้เป็นค่าเริ่มต้น
+    // และปิดกลับได้ทันทีด้วยตัวแปรเดียวโดยไม่ต้อง deploy
+
+    /** flag ระดับระบบ ปิดไว้เป็นค่าเริ่มต้นเช่นเดียวกับ AI_ENABLED */
+    MUSIC_ENABLED: booleanFromEnv(false),
+
+    /**
+     * พาธเต็มของ binary ทั้งสองตัว — **ไม่พึ่ง `PATH`** โดยเจตนา
+     *
+     * `PATH` ของ process ที่ถูก spawn จาก IDE, service manager หรือ shell ที่ยัง
+     * ไม่ได้ restart หลังลง binary มักไม่ตรงกับที่คนตั้งค่าเห็นในเทอร์มินัลของตัวเอง
+     * ปัญหาแบบนั้นโผล่ตอน runtime เป็น ENOENT ที่หาสาเหตุยาก การบังคับให้ระบุพาธ
+     * ทำให้ผิดตั้งแต่ตอน boot ซึ่งอ่านออกกว่ามาก
+     *
+     * ของ winget พาธของ ffmpeg มีเลข build ปนอยู่และเปลี่ยนทุกครั้งที่อัปเดต
+     * จึงต้องกลับมาแก้ค่านี้หลังอัปเดต binary — เป็นราคาที่ยอมจ่ายแลกกับความชัดเจน
+     */
+    MUSIC_YTDLP_PATH: z.string().min(1).optional(),
+    MUSIC_FFMPEG_PATH: z.string().min(1).optional(),
+
+    /**
+     * เพดานความยาวต่อเพลง — กัน stream ที่ไม่มีวันจบ
+     *
+     * live stream และวิดีโอยาวหลายชั่วโมงทำให้ ffmpeg ค้างกินทรัพยากรของ process
+     * เดียวกับ rule engine ไปเรื่อย ๆ ค่านี้จึงเป็นด่านที่ตรวจ **ก่อน** จะ spawn
+     */
+    MUSIC_MAX_DURATION_SECONDS: z.coerce.number().int().min(30).max(21_600).default(600),
+    MUSIC_MAX_QUEUE_SIZE: z.coerce.number().int().min(1).max(500).default(50),
+
+    /**
+     * ออกจากห้องเองเมื่อไม่มีอะไรเล่นหรือไม่มีคนฟัง
+     *
+     * ค้างอยู่ในห้องเปล่าไม่ได้แค่เปลืองแบนด์วิดท์ — มันทำให้ bot โผล่ในรายชื่อ
+     * ผู้ร่วมห้องตลอดเวลา ซึ่งกวนสายตาผู้ใช้และดูเหมือนระบบค้าง
+     */
+    MUSIC_IDLE_DISCONNECT_SECONDS: z.coerce.number().int().min(10).max(3_600).default(120),
 });
 
 export type Env = z.infer<typeof envSchema>;
@@ -296,3 +336,26 @@ export function systemAiBlockers(): string[] {
 
 /** true เมื่อระบบพร้อมเรียก AI — ยังต้องเช็ค flag ระดับ guild อีกชั้น */
 export const isAiConfigured = (): boolean => systemAiBlockers().length === 0;
+
+/**
+ * เหตุผลที่เล่นเพลงไม่ได้ ณ ระดับระบบ
+ *
+ * รูปแบบเดียวกับ `systemAiBlockers()` เพื่อให้ Dashboard และคำสั่งใน Discord
+ * บอกได้ว่าติดอะไร แทนที่จะขึ้นว่า "ใช้ไม่ได้" เฉย ๆ
+ *
+ * ตรวจแค่ว่ามีการ "ระบุพาธ" ไม่ได้ตรวจว่าไฟล์นั้นมีจริง เพราะการแตะ filesystem
+ * ในฟังก์ชันที่ถูกเรียกทุกครั้งที่มีคนสั่งเพลงไม่คุ้ม — ความมีจริงของไฟล์ถูกตรวจ
+ * ตอน boot ที่ `verifyMusicBinaries()` ครั้งเดียว
+ */
+export function systemMusicBlockers(): string[] {
+    const blockers: string[] = [];
+
+    if (!env.MUSIC_ENABLED) blockers.push('MUSIC_ENABLED ยังเป็น false');
+    if (!env.MUSIC_YTDLP_PATH) blockers.push('ยังไม่ได้ตั้ง MUSIC_YTDLP_PATH');
+    if (!env.MUSIC_FFMPEG_PATH) blockers.push('ยังไม่ได้ตั้ง MUSIC_FFMPEG_PATH');
+
+    return blockers;
+}
+
+/** true เมื่อระบบพร้อมเล่นเพลง — ยังต้องเช็ค flag ระดับ guild อีกชั้น */
+export const isMusicConfigured = (): boolean => systemMusicBlockers().length === 0;

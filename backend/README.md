@@ -17,8 +17,11 @@ bun i                                                # postinstall รัน pri
 cp .env.example .env.local     # แล้วเติม DATABASE_URL, DIRECT_URL, DISCORD_BOT_TOKEN
 bunx prisma migrate deploy     # สร้างตารางบน PostgreSQL (DB เปล่า)
 
-bun run dev             # API ที่ http://localhost:3001
-bun run dev:bot     # Bot process (คนละ terminal)
+bun run dev                    # API (http://localhost:3001) + Bot พร้อมกัน
+
+# หรือแยก terminal ถ้าอยากอ่าน log ทีละตัว
+bun run dev:server     # เฉพาะ API
+bun run dev:bot            # เฉพาะ Bot
 ```
 
 ตรวจว่า API ขึ้นแล้ว:
@@ -31,8 +34,9 @@ curl http://localhost:3001/health
 
 | Script | ทำอะไร |
 |---|---|
-| `dev` | รัน API พร้อม watch mode |
-| `dev:bot` | รัน Bot พร้อม watch mode |
+| `dev` | รัน API + Bot พร้อมกันใน terminal เดียว (prefix `api` / `bot`) |
+| `dev:server` | รันเฉพาะ API พร้อม watch mode |
+| `dev:bot` | รันเฉพาะ Bot พร้อม watch mode |
 | `build` | Compile TypeScript ไปที่ `dist/` |
 | `start` / `start:bot` | รัน build output |
 | `typecheck` | ตรวจ type อย่างเดียว ไม่ emit |

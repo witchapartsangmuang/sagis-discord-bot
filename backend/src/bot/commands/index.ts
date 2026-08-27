@@ -4,6 +4,7 @@ import { logger } from '../../shared/logger.js';
 import { aiCommands } from './ai-commands.js';
 import { memberCommands } from './member-commands.js';
 import { moderatorCommands } from './moderator-commands.js';
+import { musicCommands } from './music-commands.js';
 import type { CommandDefinition } from './types.js';
 
 const log = logger.child({ component: 'commands' });
@@ -12,6 +13,7 @@ export const commands: CommandDefinition[] = [
     ...memberCommands,
     ...moderatorCommands,
     ...aiCommands,
+    ...musicCommands,
 ];
 
 export const commandMap = new Map(commands.map((command) => [command.name, command]));

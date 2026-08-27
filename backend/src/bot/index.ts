@@ -2,6 +2,8 @@ import { Client, Events, GatewayIntentBits } from 'discord.js';
 import { disconnectPrisma } from '../database/prisma.js';
 import { startBackgroundJobs, type JobRunnerHandle } from '../jobs/index.js';
 import { AlertKind, raiseAlert, resolveAlerts } from '../modules/monitoring/alert-service.js';
+import { verifyMusicBinaries } from '../modules/music/config.js';
+import { destroyAllPlayers, registerMusicVoiceWatcher } from '../modules/music/player.js';
 import { reconcileCooldowns } from '../modules/voice-guard/reconciliation.js';
 import { env } from '../shared/env.js';
 import { logger } from '../shared/logger.js';
@@ -37,6 +39,26 @@ export async function startBot(): Promise<BotHandle> {
     registerInteractionCreate(client);
     registerGatewayMonitoring(client);
 
+    /**
+     * watcher ของฟีเจอร์เพลงเป็น listener แยกจาก rule engine โดยเจตนา
+     *
+     * ทั้งสองฟังบน `VoiceStateUpdate` เหมือนกัน แต่แยก listener ทำให้บั๊กของ
+     * ฟีเจอร์เสริมไม่มีทางไปล้มการบังคับใช้กฎ ซึ่งเป็นหน้าที่หลักตาม NFR-01
+     */
+    registerMusicVoiceWatcher(client);
+
+    /**
+     * ตรวจ binary ของเพลงตอน boot แต่ **ไม่ทำให้ boot ล้ม**
+     *
+     * หลักเดียวกับ FR-AI-05 — ฟีเจอร์เสริมที่ตั้งค่าไม่ครบต้องไม่ทำให้ rule engine
+     * ไม่ทำงาน ผู้ดูแลเห็นปัญหาใน log ตอน boot แทนที่จะไปเจอเป็น ENOENT
+     * ตอนมีคนสั่งเพลงจริง
+     */
+    const musicProblems = verifyMusicBinaries();
+    if (musicProblems.length > 0) {
+        log.error({ problems: musicProblems }, 'ฟีเจอร์เพลงเปิดไว้แต่ binary ใช้ไม่ได้');
+    }
+
     // ลงทะเบียนก่อน login เพื่อไม่พลาด GuildCreate/GuildDelete ระหว่าง reconnect
     const guildRegistry = registerGuildLifecycleEvents(client);
 
@@ -67,6 +89,13 @@ export async function startBot(): Promise<BotHandle> {
     return {
         stop: async () => {
             guildRegistry.stop();
+            /**
+             * ปิด voice connection ก่อน `client.destroy()`
+             *
+             * ถ้าปล่อยให้ client ตายไปพร้อม connection ที่ยังเปิดอยู่ ffmpeg และ
+             * yt-dlp ที่ spawn ไว้จะค้างเป็น process กำพร้าที่ไม่มีใครฆ่า
+             */
+            destroyAllPlayers();
             await jobs.stop();
             await client.destroy();
             await disconnectPrisma();

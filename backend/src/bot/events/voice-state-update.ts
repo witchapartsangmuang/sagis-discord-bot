@@ -12,6 +12,26 @@ export function registerVoiceStateUpdate(client: Client): void {
         const event = classifyVoiceState(oldState, newState);
         if (!event) return;
 
+        /**
+         * event ของ bot ไม่ใช่ข้อมูลของ rule engine
+         *
+         * `checkExemption()` ยกเว้น bot จากการ **ลงโทษ** อยู่แล้วตาม FR-BOT-07
+         * แต่ `onJoin()` เขียนแถว `VoiceActivity` ทุกครั้งก่อนที่ใครจะเช็ค exemption
+         * และ `onLeave()` ก็ยิง query ไปแล้ว 3 ตัว
+         *
+         * เดิมไม่มีปัญหาเพราะไม่มี bot ตัวไหนเข้าห้อง voice แต่ตั้งแต่มีฟีเจอร์เพลง
+         * bot ของเราเองเข้าออกห้องเป็นเรื่องปกติ ประวัติจะมีขยะปนและ query
+         * ก็เสียเปล่าทุกครั้ง
+         *
+         * ด่านนี้อยู่ที่นี่ไม่ใช่ใน `checkExemption()` เพราะสองอย่างตอบคำถามต่างกัน:
+         * `checkExemption()` ตอบว่า "ลงโทษคนนี้ไหม" ส่วนอันนี้ตอบว่า
+         * "เหตุการณ์นี้เป็นข้อมูลของ rule engine หรือเปล่า"
+         */
+        if (event.member.user.bot) {
+            log.trace({ type: event.type, userId: event.userId }, 'bot voice event ignored');
+            return;
+        }
+
         // error ของ event เดียวต้องไม่ทำให้ handler หยุดรับ event ถัดไป
         void handleVoiceEvent(client, event).catch((error: unknown) => {
             log.error(
