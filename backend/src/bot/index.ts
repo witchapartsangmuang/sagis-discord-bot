@@ -3,13 +3,21 @@ import { disconnectPrisma } from '../database/prisma.js';
 import { startBackgroundJobs, type JobRunnerHandle } from '../jobs/index.js';
 import { AlertKind, raiseAlert, resolveAlerts } from '../modules/monitoring/alert-service.js';
 import { verifyMusicBinaries } from '../modules/music/config.js';
+import {
+    startMusicControlServer,
+    type ControlServerHandle,
+} from '../modules/music/control-server.js';
 import { destroyAllPlayers, registerMusicVoiceWatcher } from '../modules/music/player.js';
+import { reconcileSessions } from '../modules/reporting/session-service.js';
 import { reconcileCooldowns } from '../modules/voice-guard/reconciliation.js';
+import { startAfkWatcher, type AfkWatcherHandle } from '../modules/voice-ops/afk-service.js';
+import { reconcileTempChannels } from '../modules/voice-ops/temp-channel-service.js';
 import { env } from '../shared/env.js';
 import { logger } from '../shared/logger.js';
 import { registerCommands } from './commands/index.js';
 import { registerGuildLifecycleEvents, syncBotGuilds } from './events/guild-lifecycle.js';
 import { registerInteractionCreate } from './events/interaction-create.js';
+import { registerVoiceOps } from './events/voice-ops.js';
 import { registerVoiceStateUpdate } from './events/voice-state-update.js';
 
 const log = logger.child({ component: 'bot' });
@@ -28,7 +36,7 @@ export type BotHandle = {
 export async function startBot(): Promise<BotHandle> {
     const token = env.DISCORD_BOT_TOKEN;
     if (!token) {
-        throw new Error('DISCORD_BOT_TOKEN ยังไม่ได้ตั้งค่า — เพิ่มลงใน backend/.env.local ก่อนรัน bot');
+        throw new Error('DISCORD_BOT_TOKEN ยังไม่ได้ตั้งค่า — เพิ่มลงใน backend/.env ก่อนรัน bot');
     }
 
     const client = new Client({
@@ -46,6 +54,14 @@ export async function startBot(): Promise<BotHandle> {
      * ฟีเจอร์เสริมไม่มีทางไปล้มการบังคับใช้กฎ ซึ่งเป็นหน้าที่หลักตาม NFR-01
      */
     registerMusicVoiceWatcher(client);
+
+    /**
+     * Phase 4C — ห้องชั่วคราวและการเก็บช่วงเวลาที่อยู่ในห้อง
+     *
+     * listener ตัวที่สามด้วยเหตุผลเดียวกับของเพลง: ของเสริมต้องล้มได้เองโดยไม่พา
+     * rule engine ล้มไปด้วย
+     */
+    registerVoiceOps(client);
 
     /**
      * ตรวจ binary ของเพลงตอน boot แต่ **ไม่ทำให้ boot ล้ม**
@@ -84,7 +100,27 @@ export async function startBot(): Promise<BotHandle> {
     // Phase 2 item 3 / AC-05 — ปรับสถานะจริงให้ตรงกับ DB ก่อนเริ่มรับงานปกติ
     await reconcileCooldowns(client);
 
+    /**
+     * Phase 4C — เก็บกวาดสิ่งที่ค้างจากรอบก่อน
+     *
+     * มาหลัง `reconcileCooldowns()` เพราะการบังคับใช้กฎต้องกลับมาถูกต้องก่อน
+     * ห้องชั่วคราวที่ค้างและ session ที่ยังไม่ปิด เป็นความไม่เรียบร้อยที่รอได้อีก
+     * ไม่กี่วินาที ส่วนคนที่ถูกระงับค้างอยู่รอไม่ได้
+     */
+    await reconcileTempChannels(client);
+    await reconcileSessions(client);
+
     const jobs: JobRunnerHandle = await startBackgroundJobs(client);
+
+    // Phase 4C — ตัวกวาด AFK เป็น timer ตัวเดียวของทั้ง process ไม่ใช่ตัวต่อสมาชิก
+    const afkWatcher: AfkWatcherHandle = startAfkWatcher(client);
+
+    /**
+     * เปิดช่องให้ Dashboard สั่งงานคิวเพลง — เปิดหลัง ready เพราะก่อนหน้านั้น
+     * ยังไม่มี player ให้สั่งอะไรได้ และคืน `null` ได้เมื่อไม่ได้ตั้ง token
+     * ซึ่งไม่ใช่ความล้มเหลว แค่แปลว่าหน้าจัดการคิวใช้ไม่ได้
+     */
+    const musicControl: ControlServerHandle | null = await startMusicControlServer();
 
     return {
         stop: async () => {
@@ -95,6 +131,14 @@ export async function startBot(): Promise<BotHandle> {
              * ถ้าปล่อยให้ client ตายไปพร้อม connection ที่ยังเปิดอยู่ ffmpeg และ
              * yt-dlp ที่ spawn ไว้จะค้างเป็น process กำพร้าที่ไม่มีใครฆ่า
              */
+            /**
+             * ปิดช่องรับคำสั่งก่อนทำลาย player เสมอ
+             *
+             * ไม่งั้นคำสั่งที่มาถึงระหว่างกำลังปิดจะไปเรียก `players` ที่กำลังถูก
+             * รื้อ แล้วได้คำตอบที่ไม่ตรงกับความจริงส่งกลับไปให้หน้าเว็บ
+             */
+            afkWatcher.stop();
+            await musicControl?.stop();
             destroyAllPlayers();
             await jobs.stop();
             await client.destroy();

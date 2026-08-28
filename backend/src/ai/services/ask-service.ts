@@ -1,5 +1,4 @@
 import type { AiRequestStatus } from '@prisma/client';
-import { prisma } from '../../database/prisma.js';
 import { getGuildSettings } from '../../modules/settings/guild-settings-service.js';
 import { logger } from '../../shared/logger.js';
 import {
@@ -17,6 +16,7 @@ import {
 } from '../prompts/ask-prompt.js';
 import { ASK_SCHEMA_VERSION, askAnswerSchema, askJsonSchema } from '../schemas/ask-schema.js';
 import { callStructured } from './responses-client.js';
+import { recordAiRequest, recordTranscript } from './request-log.js';
 import {
     countUserRequestsLastHour,
     countWebSearchesToday,
@@ -39,6 +39,14 @@ export type AskResult =
             droppedCitations: string[];
             model: string;
             latencyMs: number;
+            /**
+             * id ของแถวใน AIRequestLog — null เมื่อเขียน log ไม่สำเร็จ
+             *
+             * ส่งออกมาเพื่อให้ปุ่ม feedback ผูกคำตอบกับคำขอที่ทำให้เกิดมันได้
+             * (FR-AI-13) ถ้าไม่มีค่านี้ ปุ่มจะไม่มีอะไรให้อ้างถึงและ `AIFeedback`
+             * ก็จะเป็นตารางที่ไม่มีใครเขียนลงไปได้เลย
+             */
+            requestLogId: string | null;
         }
     | { ok: false; reason: string; blockers?: string[] };
 
@@ -50,6 +58,13 @@ const FEATURE_WEB = 'ASK_WEB';
  * เขียน AIRequestLog โดยไม่ยอมให้ความล้มเหลวของการ log ทำให้คำตอบหาย
  *
  * หลักเดียวกับ audit service — งานรอบข้างต้องไม่ทำให้งานหลักล้ม (NFR-03)
+ */
+/**
+ * ห่อ `recordAiRequest()` เพื่อเติมค่าที่คงที่ของฟีเจอร์นี้
+ *
+ * ไฟล์นี้เรียก `record()` แปดที่ ทั้งหมดใช้ feature และเวอร์ชันชุดเดียวกัน
+ * การเติมให้ที่นี่ทำให้จุดเรียกเหลือแค่สิ่งที่ต่างกันจริง และเมื่อ Explain Lock
+ * ใช้เวอร์ชันของตัวเอง มันก็ส่งของตัวเองเข้าไปตรง ๆ ที่ตัวกลาง
  */
 async function record(entry: {
     guildId: string;
@@ -66,76 +81,12 @@ async function record(entry: {
     sourceRecordIds?: string[];
     errorCode?: string | null;
 }): Promise<string | null> {
-    try {
-        const row = await prisma.aIRequestLog.create({
-            data: {
-                guildId: entry.guildId,
-                actorUserId: entry.actorUserId,
-                feature: entry.feature ?? FEATURE,
-                provider: entry.provider ?? null,
-                promptVersion: entry.promptVersion ?? ASK_PROMPT_VERSION,
-                schemaVersion: entry.schemaVersion ?? ASK_SCHEMA_VERSION,
-                model: entry.model,
-                latencyMs: entry.latencyMs,
-                inputTokens: entry.inputTokens ?? 0,
-                outputTokens: entry.outputTokens ?? 0,
-                /**
-                 * ผู้ให้บริการที่ตั้งไว้ตอนนี้ (Groq free tier) ไม่มีค่าใช้จ่าย จึงเป็น 0
-                 *
-                 * **เมื่อย้ายไปผู้ให้บริการที่คิดเงิน ต้องเติมตารางราคาที่นี่** ไม่งั้น
-                 * เพดานงบใน usage-service จะไม่มีทางทำงานเพราะยอดเป็น 0 ตลอด
-                 * ตัวที่กันอยู่จริงตอนนี้คือเพดานจำนวน request
-                 */
-                costMicroUsd: 0,
-                status: entry.status,
-                sourceRecordIds: entry.sourceRecordIds ?? [],
-                errorCode: entry.errorCode ?? null,
-            },
-            select: { id: true },
-        });
-
-        return row.id;
-    } catch (error) {
-        log.error({ err: error, status: entry.status }, 'failed to write AIRequestLog');
-        return null;
-    }
-}
-
-/** ตัดความยาวก่อนเก็บ กันข้อความยาวผิดปกติทำให้ตารางโตเกินคาด */
-const TRANSCRIPT_MAX_CHARS = 4000;
-
-/**
- * DEC-AI-04 — เก็บข้อความ prompt/คำตอบเมื่อผู้ดูแลเปิดไว้เท่านั้น
- *
- * ไม่ throw ออกไปข้างนอกเลย หลักเดียวกับ audit service — งานบันทึกต้องไม่ทำให้
- * คำตอบที่ผู้ใช้รออยู่หายไป (NFR-03)
- *
- * ข้าม `requestLogId` ที่เป็น null ด้วย เพราะแถวใน AIRequestLog เขียนไม่สำเร็จ
- * แล้วเก็บข้อความลอย ๆ ไว้ก็ไม่มีอะไรให้ join กลับ
- */
-async function recordTranscript(input: {
-    enabled: boolean;
-    requestLogId: string | null;
-    guildId: string;
-    actorUserId: string;
-    prompt: string;
-    answer: string;
-}): Promise<void> {
-    if (!input.enabled || !input.requestLogId) return;
-
-    try {
-        await prisma.aIPromptTranscript.create({
-            data: {
-                requestLogId: input.requestLogId,
-                guildId: input.guildId,
-                actorUserId: input.actorUserId,
-                prompt: input.prompt.slice(0, TRANSCRIPT_MAX_CHARS),
-                answer: input.answer.slice(0, TRANSCRIPT_MAX_CHARS),
-            },
-        });
-    } catch (error) {
-        log.error({ err: error, guildId: input.guildId }, 'failed to write AIPromptTranscript');
-    }
+    return recordAiRequest({
+        ...entry,
+        feature: entry.feature ?? FEATURE,
+        promptVersion: entry.promptVersion ?? ASK_PROMPT_VERSION,
+        schemaVersion: entry.schemaVersion ?? ASK_SCHEMA_VERSION,
+    });
 }
 
 /**
@@ -346,6 +297,7 @@ export async function askAi(input: {
         droppedCitations: dropped,
         model: config.model,
         latencyMs,
+        requestLogId,
     };
 }
 
@@ -363,6 +315,7 @@ export type AskWebResult =
             retrieved: number;
             model: string;
             latencyMs: number;
+            requestLogId: string | null;
         }
     | { ok: false; reason: string; blockers?: string[] };
 
@@ -663,5 +616,6 @@ export async function askWeb(input: {
         retrieved: search.evidence.length,
         model: config.model,
         latencyMs,
+        requestLogId,
     };
 }

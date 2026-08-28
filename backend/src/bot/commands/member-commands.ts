@@ -31,6 +31,12 @@ const voiceChannelOption = {
 
 export const statusCommand: CommandDefinition = {
     name: 'status',
+    category: 'MEMBER',
+    access: 'EVERYONE',
+    usage: [
+        '/status',
+        '/status channel:#ห้องประชุม',
+    ],
     data: new SlashCommandBuilder()
         .setName('status')
         .setDescription('ดูจำนวนครั้งที่คุณออกจากห้องและสถานะการระงับของคุณ')
@@ -100,6 +106,14 @@ export const statusCommand: CommandDefinition = {
 
 export const voiceRulesCommand: CommandDefinition = {
     name: 'voice-rules',
+    category: 'MEMBER',
+    access: 'EVERYONE',
+    usage: [
+        '/voice-rules',
+        '/voice-rules channel:#ห้องประชุม',
+    ],
+    notes:
+        'แสดงกฎที่ใช้จริงตอนนี้ รวมช่วงเวลาที่ Scheduled Rules ทับไว้',
     data: new SlashCommandBuilder()
         .setName('voice-rules')
         .setDescription('ดูกฎที่ใช้กับห้องเสียง')
@@ -133,6 +147,14 @@ export const voiceRulesCommand: CommandDefinition = {
 
 export const myVoiceHistoryCommand: CommandDefinition = {
     name: 'my-voice-history',
+    category: 'MEMBER',
+    access: 'EVERYONE',
+    usage: [
+        '/my-voice-history',
+        '/my-voice-history channel:#ห้องประชุม',
+    ],
+    notes:
+        'เห็นได้แค่ประวัติของตัวเอง และย้อนได้เท่าที่ยังไม่ถูกลบตามอายุข้อมูลของ server',
     data: new SlashCommandBuilder()
         .setName('my-voice-history')
         .setDescription('ดูประวัติการเข้าและออกห้องเสียงของคุณเอง')
@@ -220,6 +242,13 @@ export const myVoiceHistoryCommand: CommandDefinition = {
 
 export const appealCommand: CommandDefinition = {
     name: 'appeal',
+    category: 'MEMBER',
+    access: 'EVERYONE',
+    usage: [
+        '/appeal reason:เน็ตหลุดจึงหลุดออกจากห้องหลายครั้ง',
+    ],
+    notes:
+        'ยื่นได้เฉพาะตอนกำลังถูกระงับอยู่ และยื่นซ้ำสำหรับการระงับครั้งเดิมไม่ได้ · การยื่นไม่ได้ปลดการระงับทันที ต้องรอผู้ดูแลพิจารณา',
     data: new SlashCommandBuilder()
         .setName('appeal')
         .setDescription('ยื่นคำร้องขอให้ผู้ดูแลพิจารณาปลดการระงับของคุณ')

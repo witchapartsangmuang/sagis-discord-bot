@@ -25,6 +25,25 @@ export const AuditAction = {
     AppealSubmitted: 'APPEAL_SUBMITTED',
     AppealApproved: 'APPEAL_APPROVED',
     AppealRejected: 'APPEAL_REJECTED',
+    /**
+     * Phase 7 — การสั่งงานคิวเพลงจาก Dashboard
+     *
+     * action เดียวสำหรับทุกคำสั่ง (skip/stop/remove/move/clear/enqueue) โดยเก็บ
+     * รายละเอียดไว้ที่ `detail` ต่างจากกลุ่ม cooldown ที่แยก action ละเอียด —
+     * เพราะกลุ่มนั้นถูกกรองและนับเป็นรายประเภทในหน้า Audit Log และหน้า Overview
+     * ส่วนคำสั่งเพลงไม่มีใครต้องนับว่ามีการกด skip กี่ครั้ง มีแต่ต้องตอบให้ได้ว่า
+     * ใครไปยุ่งกับคิวตอนไหน ซึ่ง action เดียวก็ตอบได้แล้ว
+     */
+    MusicControlled: 'MUSIC_CONTROLLED',
+    /**
+     * สำรองและกู้คืนการตั้งค่า
+     *
+     * แยกสอง action เพราะสองอย่างนี้มีน้ำหนักต่างกันมาก — export คือการอ่าน
+     * ส่วน import เขียนทับกฎได้ทั้ง server การรวมเป็น action เดียวจะทำให้กรองหา
+     * "ใครเคยเขียนทับค่าบ้าง" ไม่ได้เลย
+     */
+    ConfigExported: 'CONFIG_EXPORTED',
+    ConfigImported: 'CONFIG_IMPORTED',
 } as const;
 
 export type AuditActionValue = (typeof AuditAction)[keyof typeof AuditAction];

@@ -185,8 +185,9 @@ function ProviderCard({
             )
           }
           disabled={busy !== null || apiKey.trim().length < 20}
+          loading={busy === "save"}
         >
-          {busy === "save" ? "Checking key…" : "Save provider & key"}
+          Save provider &amp; key
         </Button>
 
         {usage.credentials.configured && (
@@ -200,8 +201,9 @@ function ProviderCard({
               )
             }
             disabled={busy !== null}
+            loading={busy === "remove"}
           >
-            {busy === "remove" ? "Removing…" : "Remove key"}
+            Remove key
           </Button>
         )}
 
@@ -261,12 +263,14 @@ function ModelsCard({
       description="Fetched live from the provider — tick what this server may use"
       actions={
         offered.length > 8 ? (
-          <input
-            value={filter}
-            onChange={(event) => setFilter(event.target.value)}
-            placeholder="filter…"
-            className={`${inputClass} mt-0 w-40`}
-          />
+          <div className="w-40">
+            <input
+              value={filter}
+              onChange={(event) => setFilter(event.target.value)}
+              placeholder="filter…"
+              className={inputClass}
+            />
+          </div>
         ) : undefined
       }
     >
@@ -556,8 +560,8 @@ export default function AiPage() {
       {error && <ErrorBox message={error} />}
 
       <div className="flex items-center gap-3">
-        <Button onClick={save} disabled={saving}>
-          {saving ? "Saving…" : "Save settings"}
+        <Button onClick={save} loading={saving}>
+          Save settings
         </Button>
         {saved && <span className="text-sm text-success">Saved</span>}
         <span className="text-xs text-faint">

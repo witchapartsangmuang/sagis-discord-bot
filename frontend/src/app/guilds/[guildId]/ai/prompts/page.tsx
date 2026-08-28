@@ -57,7 +57,7 @@ function Entry({ entry }: { entry: AiPromptEntry }) {
 
                     <button
                         onClick={() => setOpen(!open)}
-                        className="mt-2 text-xs text-muted underline hover:text-ink"
+                        className="mt-2 rounded-sm text-xs text-muted underline transition hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-strong"
                     >
                         {open ? "hide the answer" : "show the answer"}
                     </button>

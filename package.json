@@ -22,7 +22,9 @@
         "lint:backend": "cd backend && bun run lint",
         "lint:web": "cd frontend && bun run lint",
 
-        "typecheck": "cd backend && bun run typecheck",
+        "typecheck": "bun run typecheck:backend && bun run typecheck:web",
+        "typecheck:backend": "cd backend && bun run typecheck",
+        "typecheck:web": "cd frontend && bun run typecheck",
 
         "install:all": "cd backend && bun install && cd ../frontend && bun install"
     },

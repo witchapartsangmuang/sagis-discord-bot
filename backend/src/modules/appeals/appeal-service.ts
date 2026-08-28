@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '../../database/prisma.js';
 import { logger } from '../../shared/logger.js';
 import { AuditAction, recordAudit } from '../audit/audit-service.js';
+import { postModLog } from '../notifications/mod-log.js';
 
 const log = logger.child({ component: 'appeal' });
 
@@ -60,6 +61,21 @@ export async function submitAppeal(input: {
             action: AuditAction.AppealSubmitted,
             result: 'SUCCESS',
             detail: `appealId=${appeal.id} cooldownId=${cooldown.id}`,
+        });
+
+        /**
+         * แจ้งทีมผู้ดูแลทันทีที่มีคำร้องเข้ามา
+         *
+         * ไม่งั้นคำร้องจะรอจนกว่าจะมีคนนึกขึ้นได้ว่าต้องเปิด `/appeals` ไปดู
+         * ซึ่งเป็นสาเหตุที่คำร้องค้างนานที่สุด
+         */
+        postModLog({
+            kind: 'APPEAL_SUBMITTED',
+            guildId: input.guildId,
+            channelId: cooldown.channelId,
+            userId: input.userId,
+            appealId: appeal.id,
+            reason: input.reason,
         });
 
         log.info({ appealId: appeal.id, userId: input.userId }, 'appeal submitted');
@@ -138,6 +154,17 @@ export async function reviewAppeal(input: {
         detail:
             `appealId=${appeal.id} unlocked=${String(unlocked)}` +
             (input.note ? ` note=${input.note}` : ''),
+    });
+
+    postModLog({
+        kind: 'APPEAL_REVIEWED',
+        guildId: input.guildId,
+        channelId: appeal.channelId,
+        userId: appeal.userId,
+        appealId: appeal.id,
+        approved: input.decision === 'APPROVE',
+        reviewerUserId: input.reviewerId,
+        note: input.note ?? null,
     });
 
     log.info(

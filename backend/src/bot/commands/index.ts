@@ -2,6 +2,7 @@ import type { Client } from 'discord.js';
 import { env } from '../../shared/env.js';
 import { logger } from '../../shared/logger.js';
 import { aiCommands } from './ai-commands.js';
+import { diagnosticsCommand } from './diagnostics-command.js';
 import { memberCommands } from './member-commands.js';
 import { moderatorCommands } from './moderator-commands.js';
 import { musicCommands } from './music-commands.js';
@@ -14,6 +15,7 @@ export const commands: CommandDefinition[] = [
     ...moderatorCommands,
     ...aiCommands,
     ...musicCommands,
+    diagnosticsCommand,
 ];
 
 export const commandMap = new Map(commands.map((command) => [command.name, command]));

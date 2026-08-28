@@ -1,7 +1,7 @@
 import { prisma } from '../../database/prisma.js';
 import { env } from '../../shared/env.js';
 import { localDayAndMinute } from '../../shared/time.js';
-import { pickActiveSchedule, type ScheduleOverride } from './schedule-service.js';
+import { pickActiveSchedule } from './schedule-service.js';
 
 export type RuleValues = {
     windowSeconds: number;
@@ -90,7 +90,7 @@ export async function resolveRule(
     if (schedules.length === 0) return base;
 
     const timezone = settings?.timezone ?? 'Asia/Bangkok';
-    const active = pickActiveSchedule(schedules as ScheduleOverride[], localDayAndMinute(now, timezone));
+    const active = pickActiveSchedule(schedules, localDayAndMinute(now, timezone));
     if (!active) return base;
 
     return {

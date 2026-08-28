@@ -7,7 +7,7 @@ import {
     resolveWindowStart,
 } from '../../modules/voice-guard/activity-tracker.js';
 import { resolveRule } from '../../modules/voice-guard/rule-service.js';
-import { describeRule, formatSeconds, isModerator } from './helpers.js';
+import { describeRule, isModerator } from './helpers.js';
 import type { CommandContext, CommandDefinition } from './types.js';
 
 /**
@@ -29,6 +29,13 @@ async function guardModerator(context: CommandContext): Promise<boolean> {
 
 export const voiceStatusCommand: CommandDefinition = {
     name: 'voice-status',
+    category: 'MODERATOR',
+    access: 'MODERATOR',
+    usage: [
+        '/voice-status user:@สมาชิก channel:#ห้องประชุม',
+    ],
+    notes:
+        'ต้องระบุทั้งสองช่อง',
     data: new SlashCommandBuilder()
         .setName('voice-status')
         .setDescription('ตรวจสถานะของสมาชิกในห้องเสียง')
@@ -106,6 +113,13 @@ export const voiceStatusCommand: CommandDefinition = {
 
 export const voiceUnlockCommand: CommandDefinition = {
     name: 'voice-unlock',
+    category: 'MODERATOR',
+    access: 'MODERATOR',
+    usage: [
+        '/voice-unlock user:@สมาชิก channel:#ห้องประชุม reason:เน็ตหลุด ไม่ได้เจตนา',
+    ],
+    notes:
+        'คืนสิทธิ์ Connect กลับเป็นค่าเดิมก่อนถูกระงับ ไม่ใช่ตั้งเป็น Allow (AC-07) · เหตุผลถูกบันทึกลง Audit Log',
     data: new SlashCommandBuilder()
         .setName('voice-unlock')
         .setDescription('ปลดการระงับของสมาชิกก่อนกำหนด')
@@ -174,6 +188,14 @@ export const voiceUnlockCommand: CommandDefinition = {
 
 export const appealsCommand: CommandDefinition = {
     name: 'appeals',
+    category: 'MODERATOR',
+    access: 'MODERATOR',
+    usage: [
+        '/appeals',
+        '/appeals status:อนุมัติแล้ว',
+    ],
+    notes:
+        'ไม่ระบุสถานะ = รอพิจารณา',
     data: new SlashCommandBuilder()
         .setName('appeals')
         .setDescription('ดูรายการคำร้องขอปลดการระงับ')
@@ -229,6 +251,14 @@ export const appealsCommand: CommandDefinition = {
 
 export const appealReviewCommand: CommandDefinition = {
     name: 'appeal-review',
+    category: 'MODERATOR',
+    access: 'MODERATOR',
+    usage: [
+        '/appeal-review id:clx8k2p00 decision:อนุมัติ (ปลดการระงับ)',
+        '/appeal-review id:clx8k2p00 decision:ปฏิเสธ note:ครั้งนี้เตือนก่อน',
+    ],
+    notes:
+        'รหัสคำร้องเอามาจาก /appeals หรือหน้า Appeals · อนุมัติแล้วปลดการระงับให้ทันที',
     data: new SlashCommandBuilder()
         .setName('appeal-review')
         .setDescription('อนุมัติหรือปฏิเสธคำร้อง — อนุมัติแล้วจะปลดการระงับให้ทันที')

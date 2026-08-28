@@ -113,8 +113,12 @@ export default function ExemptionsPage() {
                 )}
 
                 <div className="mt-4">
-                    <Button onClick={add} disabled={busy || !/^\d{17,20}$/.test(targetId)}>
-                        {busy ? "Adding…" : "Add exemption"}
+                    <Button
+                        onClick={add}
+                        disabled={!/^\d{17,20}$/.test(targetId)}
+                        loading={busy}
+                    >
+                        Add exemption
                     </Button>
                 </div>
             </Card>
@@ -138,7 +142,11 @@ export default function ExemptionsPage() {
                                 <span className="text-muted">{exemption.note}</span>
                             )}
 
-                            <Button variant="danger" onClick={() => remove(exemption.id)}>
+                            <Button
+                                size="sm"
+                                variant="danger-ghost"
+                                onClick={() => remove(exemption.id)}
+                            >
                                 Remove
                             </Button>
                         </li>

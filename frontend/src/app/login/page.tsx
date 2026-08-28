@@ -37,7 +37,7 @@ function LoginContent() {
                 */}
                 <a
                     href={discordLoginUrl}
-                    className="mt-6 inline-flex w-full items-center justify-center rounded-lg bg-accent px-4 py-2.5 text-sm font-medium text-on-accent transition hover:bg-accent-strong"
+                    className="mt-6 inline-flex h-10 w-full items-center justify-center rounded-md bg-accent px-4 text-[15px] font-medium text-on-accent transition hover:bg-accent-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-strong"
                 >
                     Sign in with Discord
                 </a>

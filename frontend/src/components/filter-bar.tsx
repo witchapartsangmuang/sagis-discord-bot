@@ -2,7 +2,7 @@
 
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { ReactNode } from "react";
-import { Card, Field, inputClass } from "@/components/ui";
+import { Card, Chip, Field, inputClass } from "@/components/ui";
 
 export type Filters = {
     /** คำค้นเดียวที่ยิงข้ามทุก field */
@@ -180,18 +180,13 @@ export function FilterBar({
                     const active = filters.from === from && filters.to === today;
 
                     return (
-                        <button
+                        <Chip
                             key={preset.label}
+                            active={active}
                             onClick={() => onChange({ from, to: today })}
-                            aria-pressed={active}
-                            className={`rounded-lg border px-2.5 py-1 font-medium transition ${
-                                active
-                                    ? "border-accent bg-accent text-on-accent"
-                                    : "border-line hover:bg-line/40"
-                            }`}
                         >
                             {preset.label}
-                        </button>
+                        </Chip>
                     );
                 })}
 

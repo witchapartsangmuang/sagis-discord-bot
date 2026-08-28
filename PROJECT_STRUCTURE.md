@@ -53,7 +53,7 @@ sagis-discord-bot/
 ├─ DISCORD_VOICE_GUARD_INITIAL_REQUIREMENTS(1).md
 │
 ├─ backend/
-│    ├─ .env.local                                     # ไม่เข้า git — คัดลอกจาก .env.example, Bun โหลดให้เอง
+│    ├─ .env                                                 # ไม่เข้า git — คัดลอกจาก .env.example, Bun โหลดให้เอง
 │    ├─ .env.example
 │    ├─ .gitignore
 │    ├─ README.md
@@ -84,19 +84,25 @@ sagis-discord-bot/
 │         │         ├─ audit.ts                        # audit log + ตัวกรอง
 │         │         ├─ appeals.ts                    # คำร้องขอปลดระงับ + review (Phase 4B)
 │         │         ├─ schedules.ts                # Scheduled Rules ตามวันเวลา (Phase 4B)
-│         │         └─ ai.ts                             # GET /ai/usage + PUT/DELETE /ai/credentials (Phase 5)
+│         │         ├─ ai.ts                             # GET /ai/usage + PUT/DELETE /ai/credentials (Phase 5)
+│         │         ├─ music.ts                        # state + คุมการเล่น + จัดการคิว (Phase 7) — proxy ไปที่ bot
+│         │         ├─ reports.ts                      # รายงานการใช้ห้อง voice + export CSV (Phase 4C)
+│         │         ├─ config.ts                       # export/import การตั้งค่าเป็นไฟล์ JSON
+│         │         └─ commands.ts                     # GET /api/commands — รายการ slash command อ่านจาก registry จริง
 │         ├─ bot/
 │         │    ├─ index.ts                             # Gateway bootstrap + intents + gateway monitoring
 │         │    ├─ commands/
 │         │    │    ├─ index.ts                        # registry + ลงทะเบียน slash command
-│         │    │    ├─ types.ts
+│         │    │    ├─ types.ts                        # CommandDefinition + หมวด/สิทธิ์ที่ **บังคับ** ประกาศ
 │         │    │    ├─ helpers.ts                    # guard moderator + format กฎ
 │         │    │    ├─ member-commands.ts    # /status /voice-rules /my-voice-history /appeal
 │         │    │    ├─ moderator-commands.ts # /voice-status /voice-unlock /appeals /appeal-review
-│         │    │    ├─ ai-commands.ts         # /ai ถามข้อมูล server (FR-AI-08) + autocomplete เลือก model
-│         │    │    └─ music-commands.ts    # /play /skip /stop /queue (Phase 7)
+│         │    │    ├─ ai-commands.ts         # /ai ถามข้อมูล server (FR-AI-08) + /why อธิบายการระงับ
+│         │    │    ├─ diagnostics-command.ts # /diagnostics ตรวจสิทธิ์และค่าที่ตั้งไว้ทั้ง server
+│         │    │    └─ music-commands.ts    # /play /skip /stop /queue /pause /loop /shuffle /volume ฯลฯ
 │         │    └─ events/
-│         │         ├─ voice-state-update.ts
+│         │         ├─ voice-state-update.ts       # ทางเข้าของ rule engine
+│         │         ├─ voice-ops.ts                     # listener แยก: ห้องชั่วคราว + บันทึก session (Phase 4C)
 │         │         ├─ interaction-create.ts
 │         │         └─ guild-lifecycle.ts    # join/update/leave + registry sync
 │         ├─ modules/
@@ -130,14 +136,25 @@ sagis-discord-bot/
 │         │    ├─ appeals/
 │         │    │    └─ appeal-service.ts     # ยื่น/พิจารณาคำร้อง (Phase 4A/4B)
 │         │    ├─ notifications/
-│         │    │    └─ member-notifier.ts    # DM ตอน lock/unlock (Phase 4A)
+│         │    │    ├─ member-notifier.ts    # DM ตอน lock/unlock (Phase 4A)
+│         │    │    └─ mod-log.ts                     # ประกาศ lock/unlock/appeal เข้าห้องของผู้ดูแล
 │         │    ├─ monitoring/
 │         │    │    └─ alert-service.ts        # SystemAlert + แจ้งเข้า Discord channel
 │         │    ├─ music/                                 # Phase 7 — เล่นเสียงจาก YouTube
 │         │    │    ├─ config.ts                        # availability + สิทธิ์ + เพดาน + ตรวจ binary ตอน boot
 │         │    │    ├─ resolver.ts                    # yt-dlp metadata + ท่อ yt-dlp→ffmpeg→Ogg/Opus
-│         │    │    ├─ queue.ts                         # คิวต่อ guild เก็บใน memory ไม่ลง DB
-│         │    │    └─ player.ts                        # ที่เดียวที่ถือ VoiceConnection + เดินคิว
+│         │    │    ├─ queue.ts                         # คิวต่อ guild เก็บใน memory ไม่ลง DB (แถวมี id คงที่)
+│         │    │    ├─ player.ts                        # ที่เดียวที่ถือ VoiceConnection + เดินคิว
+│         │    │    ├─ control-server.ts        # ฝั่ง bot — เปิด HTTP บน 127.0.0.1 ให้ API สั่งงานคิว
+│         │    │    └─ control-client.ts        # ฝั่ง API — ยิงหา control-server พร้อม token
+│         │    ├─ voice-ops/                          # Phase 4C — ห้องชั่วคราว + AFK auto move
+│         │    │    ├─ temp-channel-service.ts # join-to-create + ลบห้องที่ว่าง + reconcile ตอน boot
+│         │    │    ├─ afk-service.ts             # กวาดคนที่ปิดหูตัวเองไปห้อง AFK
+│         │    │    └─ system-move.ts            # ทะเบียนการย้ายที่ bot สั่งเอง เพื่อไม่ให้ถูกนับเป็นการออก
+│         │    ├─ reporting/                          # Phase 4C — session tracking + รายงาน
+│         │    │    ├─ session-service.ts     # เปิด/ปิดช่วงเวลาที่อยู่ในห้อง + reconcile
+│         │    │    ├─ report-service.ts        # รวมยอดตามวัน/ชั่วโมง/คน/ห้อง + ประกอบ CSV
+│         │    │    └─ enforcement-service.ts   # กรวยบังคับใช้กฎ — event → เตือน → ระงับ → คำร้อง
 │         │    └─ settings/
 │         │         └─ guild-settings-service.ts
 │         ├─ jobs/
@@ -154,11 +171,17 @@ sagis-discord-bot/
 │         │    │    ├─ usage-service.ts     # รวมยอด token/งบจาก AIRequestLog (NFR-AI-03)
 │         │    │    ├─ responses-client.ts # เรียก Responses API ผ่าน official SDK + ตัด reasoning
 │         │    │    ├─ ask-service.ts            # ด่านสิทธิ์/โควตา → pre-fetch → validate → log
+│         │    │    ├─ explain-service.ts     # Explain Lock จากหลักฐานของการระงับครั้งนั้น
+│         │    │    ├─ summary-service.ts     # สรุปประจำวันเข้าห้อง mod-log (วันละครั้งต่อ guild)
+│         │    │    ├─ feedback-service.ts    # ปุ่ม 👍/👎 ใต้คำตอบ + เขียน AIFeedback (FR-AI-13)
+│         │    │    ├─ request-log.ts            # เขียน AIRequestLog/Transcript ที่ทุกฟีเจอร์ AI ใช้ร่วมกัน
 │         │    │    └─ tavily-client.ts        # ดึงผลค้นหาเอง + ตัดความยาวให้พอดีงบ token
 │         │    ├─ provider-registry.ts  # ทะเบียนผู้ให้บริการ: base URL + apiStyle + รูปแบบ key
 │         │    ├─ prompts/
 │         │    │    ├─ ask-prompt.ts            # system instruction + pre-fetch facts + redaction (§11)
-│         │    │    └─ web-prompt.ts            # instruction โหมดเว็บ + payload สองแหล่งที่แยกป้าย
+│         │    │    ├─ web-prompt.ts            # instruction โหมดเว็บ + payload สองแหล่งที่แยกป้าย
+│         │    │    ├─ explain-prompt.ts     # หลักฐานของการระงับหนึ่งครั้ง (แคบกว่า ask โดยเจตนา)
+│         │    │    └─ summary-prompt.ts     # instruction ของสรุปประจำวัน ใช้ facts ชุดเดียวกับ ask
 │         │    ├─ schemas/
 │         │    │    ├─ ask-schema.ts            # zod + JSON schema ของ structured output (AC-AI-05)
 │         │    │    └─ web-schema.ts            # schema โหมดเว็บ แยก citedWebIds กับ citedRecordIds
@@ -173,7 +196,7 @@ sagis-discord-bot/
 │
 └─ frontend/
      ├─ .gitignore
-     ├─ .env.local                                     # ไม่เข้า git
+     ├─ .env                                                 # ไม่เข้า git
      ├─ .env.example
      ├─ AGENTS.md                                        # generated by next dev
      ├─ CLAUDE.md
@@ -201,11 +224,16 @@ sagis-discord-bot/
             │         │    └─ schedules/page.tsx    # Scheduled Rules ตามวันเวลา (Phase 4B)
             │         ├─ cooldowns/page.tsx    # ถูกระงับ + manual unlock + หลักฐาน (FR-WEB-05/06)
             │         ├─ appeals/page.tsx        # พิจารณาคำร้อง (Phase 4B)
+            │         ├─ reports/page.tsx        # รายงานการใช้ห้อง voice + ปุ่ม export CSV (Phase 4C)
+            │         ├─ voice-ops/page.tsx    # ตั้งค่าห้องชั่วคราว / AFK / session tracking (Phase 4C)
             │         ├─ exemptions/page.tsx
+            │         ├─ commands/page.tsx     # รายการคำสั่งทั้งหมดแยกหมวด + วิธีใช้ (ดึงจาก registry)
             │         ├─ audit/page.tsx            # FR-WEB-07
             │         ├─ ai/page.tsx                 # ตั้งค่า AI + usage/budget (Phase 5)
             │         ├─ ai/prompts/page.tsx  # ประวัติการใช้ /ai (DEC-AI-04 opt-in)
-            │         └─ settings/page.tsx
+            │         ├─ music/page.tsx            # คิวเพลง — ดูสถานะ เติม ลบ เลื่อนลำดับ skip/stop (Phase 7)
+            │         ├─ music/settings/page.tsx # เปิดปิดฟีเจอร์เพลง + role ที่สั่งได้ + เพดานความยาว
+            │         └─ settings/page.tsx     # ค่าระดับ server + ช่อง mod-log + backup/restore
             ├─ components/
             │    ├─ ui.tsx                                 # Card, Button, Badge, Field, Toggle ฯลฯ
             │    ├─ channel-select.tsx         # dropdown เลือก text channel (ใช้ทั้ง settings และ ai)
@@ -254,11 +282,27 @@ Bun จึงโหลด `.env` เข้า `process.env` แล้ว **ส�
 |---|---|:---:|
 | `.env` | สารบัญรวม มีค่าจริง — ไม่มีใครอ่านเป็นแหล่งค่าของตัวเอง แต่ Bun โหลดตอนรัน script ที่ root แล้วส่งต่อให้ลูก | ไม่ |
 | `.env.example` | ไม่มีใครอ่าน — สารบัญรวม ค่าว่าง | ใช่ |
-| `backend/.env.local` | Bun โหลดจาก cwd ให้เอง แล้ว `backend/src/shared/env.ts` validate ด้วย zod | ไม่ |
+| `backend/.env` | Bun โหลดจาก cwd ให้เอง แล้ว `backend/src/shared/env.ts` validate ด้วย zod | ไม่ |
 | `backend/.env.example` | ต้นแบบของ backend | ใช่ |
-| `frontend/.env.local` | Next.js (ยังไม่ได้สร้าง) | ไม่ |
+| `frontend/.env` | Next.js | ไม่ |
 
-**เพิ่มตัวแปรใหม่ต้องแก้ 4 ที่:** `.env`, `.env.example`, `backend/.env.local` + `backend/.env.example`, และประกาศใน zod schema ที่ `backend/src/shared/env.ts`
+**เพิ่มตัวแปรใหม่ต้องแก้ 3 ที่เสมอ:** zod schema ที่ `backend/src/shared/env.ts`,
+ตาราง [ตัวแปรทั้งหมด](#ตัวแปรทั้งหมด) ด้านล่าง และ — **เฉพาะเมื่อจำเป็นต้องตั้งค่าเอง** —
+ไฟล์ `.env` ทั้งสี่ (`.env`, `.env.example`, `backend/.env`, `backend/.env.example`)
+
+#### ไฟล์ `.env` ไม่ใช่รายการเต็ม — ตารางด้านล่างคือรายการเต็ม
+
+ไฟล์ `.env` เก็บเฉพาะตัวแปรสองแบบ:
+
+1. **ไม่มี `.default()` ใน schema** — ไม่ตั้งแล้วระบบใช้ไม่ได้ (`DATABASE_URL`, secret, พาธ binary)
+2. **มี default แต่ต้องตั้งทับ** — เช่น `MUSIC_ENABLED=true`, `AI_DAILY_BUDGET_USD=1`
+
+ตัวแปรที่ปล่อยให้ schema เติมค่าให้เอง **ห้ามเขียนซ้ำในไฟล์ `.env`** เพราะค่าที่เขียนซ้ำ
+กลายเป็นค่าที่ต้องซิงก์มือกับ schema — วันที่มีคนแก้ `.default()` ให้ดีขึ้น ไฟล์ `.env`
+จะเงียบ ๆ ทับค่าใหม่ด้วยค่าเก่าโดยไม่มีใครเห็นว่ามีอะไรเปลี่ยน
+
+ผลคือไฟล์ `.env` มี 18 ตัวจากทั้งหมด 54 ตัว ที่เหลือ 36 ตัวมีชีวิตอยู่ในตารางนี้กับ
+คอมเมนต์ใน `env.ts` เท่านั้น — ตารางนี้จึงเป็นที่เดียวที่ยังบอกได้ว่ามีปุ่มอะไรให้หมุน
 
 Bun โหลดไฟล์ env ตาม **cwd ของ process** ไม่ใช่ตำแหน่งของไฟล์ entry — script ของ backend
 จึงต้องรันจากโฟลเดอร์ `backend/` เสมอ ซึ่ง `bun run` และ script ที่ root (`cd backend && …`)
@@ -277,6 +321,7 @@ Backend — schema จริงอยู่ที่ `backend/src/shared/env.ts`
 | `DATABASE_URL` | — (บังคับ) | PostgreSQL ตอน runtime |
 | `DIRECT_URL` | — (ไม่บังคับ) | ใช้เฉพาะ `prisma migrate` |
 | `DISCORD_BOT_TOKEN` | — | ไม่บังคับที่ระดับ env แต่ `src/bot.ts` ตรวจเองตอน boot |
+| `DEV_GUILD_ID` | ว่าง | ตั้งตอน dev เพื่อลง slash command แบบ guild-scoped ซึ่งเห็นผลทันที · ว่าง = ลงเป็น global command ที่ Discord ใช้เวลากระจายนานกว่า |
 | `VOICE_GUARD_DEFAULT_ENABLED` | `true` | เปิดกฎเมื่อ channel ยังไม่มี `VoiceRule` |
 | `VOICE_GUARD_DEFAULT_WINDOW_SECONDS` | `600` | BR-02 |
 | `VOICE_GUARD_DEFAULT_ALLOWED_LEAVE_COUNT` | `3` | BR-02 |
@@ -289,7 +334,9 @@ Phase 2 — reliability
 |---|---|---|
 | `REDIS_URL` | ว่าง | ใส่ค่า = ใช้ BullMQ, ปล่อยว่าง = in-process scheduler (DEC-06) |
 | `COOLDOWN_SWEEP_INTERVAL_SECONDS` | `15` | ความถี่ที่ scheduler กวาด cooldown ที่ครบกำหนด |
-| `LEAVE_GRACE_PERIOD_SECONDS` | `10` | กลับเข้าห้องเดิมภายในเวลานี้ = ไม่นับ ตั้ง `0` เพื่อตัดสินทันที |
+| `VOICE_GUARD_PROGRESSIVE_ENABLED` | `false` | Phase 4B — เปิด progressive cooldown · ปิดไว้เพื่อคง BR-02 เดิม |
+| `VOICE_GUARD_PROGRESSIVE_STEPS` | `300,600,1800` | step เป็นวินาทีคั่นด้วย comma — step สุดท้ายเป็นเพดาน |
+| `VOICE_GUARD_ESCALATION_RESET_SECONDS` | `86400` | ไม่มีการละเมิดครบเวลานี้ = รีเซ็ตขั้นกลับไปเริ่มต้น |
 | `DUPLICATE_EVENT_WINDOW_MS` | `1500` | หน้าต่างกัน event ซ้ำจาก gateway resume |
 | `IGNORE_MODERATOR_MOVES` | `true` | ไม่นับเมื่อ moderator ย้าย/ตัดสมาชิกออก |
 | `LOCK_MAX_ATTEMPTS` | `3` | จำนวนครั้งที่ลองตั้ง Deny |
@@ -303,7 +350,7 @@ Phase 3 — Dashboard และ OAuth2
 |---|---|---|
 | `DISCORD_CLIENT_ID` | — | จาก Discord Developer Portal > OAuth2 |
 | `DISCORD_CLIENT_SECRET` | — | เก็บที่ backend เท่านั้น ห้ามส่งไป frontend |
-| `DISCORD_OAUTH_REDIRECT_URI` | `http://localhost:3001/api/auth/discord/callback` | ต้องลงทะเบียนค่าเดียวกันใน Discord Portal |
+| `DISCORD_OAUTH_REDIRECT_URI` | คำนวณจาก `PORT` → `http://localhost:{PORT}/api/auth/discord/callback` | ต้องลงทะเบียนค่าเดียวกันใน Discord Portal · เปลี่ยน `PORT` แล้วค่านี้ตามเอง ไม่ต้องแก้สองที่ |
 | `SESSION_SECRET` | — | ยาว ≥32 ตัว ใช้เซ็น session cookie |
 | `SESSION_TTL_SECONDS` | `604800` | อายุ session (7 วัน) |
 | `DASHBOARD_ORIGIN` | `http://localhost:3000` | ใช้ทั้ง CORS allowlist และปลายทางหลัง login |
@@ -328,8 +375,7 @@ ciphertext (AES-256-GCM) ที่คอลัมน์ `GuildSettings.aiApiKeyC
 |---|---|---|
 | `AI_ENABLED` | `false` | flag ระดับระบบ (FR-AI-14) |
 | `SECRET_ENCRYPTION_KEY` | ว่าง | hex 64 ตัว (`openssl rand -hex 32`) ใช้เข้ารหัส API key ของแต่ละ guild ก่อนลง DB — **เปลี่ยนค่าแล้ว key ที่บันทึกไว้ถอดไม่ออก** |
-| `OPENAI_BASE_URL` | ว่าง | **override แบบบังคับ ปกติเว้นว่าง** — ปลายทางปกติมาจากผู้ให้บริการที่แต่ละ guild เลือกในหน้า AI |
-| `OPENAI_BASE_URL` | ว่าง | เผื่อ proxy/Azure บังคับ `https://` |
+| `OPENAI_BASE_URL` | ว่าง | **override แบบบังคับ ปกติเว้นว่าง** — ปลายทางปกติมาจากผู้ให้บริการที่แต่ละ guild เลือกในหน้า AI · ใส่เมื่อต้องยิงผ่าน proxy หรือ Azure เท่านั้น และบังคับ `https://` เพราะมันทับทุก guild |
 | `AI_MODEL_CATALOG` | ว่าง | **เพดานที่ไม่บังคับ** — ว่าง = อนุญาตทุก model ที่ผู้ให้บริการเสนอ รายชื่อจริงถามสดผ่าน `GET /ai/models` (DEC-AI-06) |
 | `TAVILY_API_KEY` | ว่าง | search API ของโหมด `/ai web:true` — ว่าง = ปิดโหมดค้นเว็บ (free tier 1,000 request/เดือน) |
 | `AI_WEB_SEARCH_DAILY_LIMIT` | `30` | เพดานค้นเว็บต่อวันของ **ทั้งระบบ** กันโควตา Tavily หมดกลางเดือน |
@@ -341,12 +387,18 @@ ciphertext (AES-256-GCM) ที่คอลัมน์ `GuildSettings.aiApiKeyC
 | `AI_RATE_LIMIT_PER_USER_HOURLY` | `20` | NFR-AI-03 |
 | `AI_RATE_LIMIT_PER_GUILD_DAILY` | `200` | NFR-AI-03 |
 | `AI_LOG_RETENTION_DAYS` | `30` | หัวข้อ 11 — แยกจาก retention ของ voice event |
+| `AI_DAILY_SUMMARY_ENABLED` | `false` | สรุปประจำวันด้วย AI — เปิดที่นี่ยังไม่พอ แต่ละ guild ต้องตั้ง `modLogChannelId` ของตัวเองด้วย ไม่มีช่อง = ไม่โพสต์ |
+| `AI_DAILY_SUMMARY_HOUR` | `9` | ชั่วโมงที่โพสต์ **ตาม `GuildSettings.timezone` ของแต่ละ guild** ตัวจับเวลาเดินทุกชั่วโมงแล้วให้ตัวงานเทียบเอง |
 | `MUSIC_ENABLED` | `false` | flag ระดับระบบของฟีเจอร์เพลง — ยังต้องเปิด `musicEnabled` ระดับ guild อีกชั้น |
 | `MUSIC_YTDLP_PATH` | — | พาธเต็มของ `yt-dlp.exe` — **ไม่พึ่ง `PATH`** โดยเจตนา |
 | `MUSIC_FFMPEG_PATH` | — | พาธเต็มของ `ffmpeg.exe` — พาธของ winget มีเลข build ปนอยู่ ต้องแก้ค่านี้ทุกครั้งที่อัปเดต binary |
+| `MUSIC_YTDLP_JS_RUNTIME` | — | JS runtime ที่ yt-dlp ใช้ถอดลายเซ็น URL ของ YouTube รูปแบบ `RUNTIME[:PATH]` เช่น `deno:C:\...\deno.exe` — **ขาดตัวนี้แล้ว metadata ยังอ่านได้แต่โหลดเสียงจริงตาย `HTTP 403`** อาการคือ bot เข้าห้องแล้วเงียบ |
 | `MUSIC_MAX_DURATION_SECONDS` | `600` | เพดานความยาวต่อเพลง ตรวจ**ก่อน** spawn ffmpeg |
 | `MUSIC_MAX_QUEUE_SIZE` | `50` | เพดานจำนวนเพลงในคิวต่อ guild |
 | `MUSIC_IDLE_DISCONNECT_SECONDS` | `120` | ออกจากห้องเองเมื่อคิวหมด |
+| `MUSIC_CONTROL_PORT` | `3002` | port ที่ **bot** เปิดรอรับคำสั่งจาก API — bind `127.0.0.1` เท่านั้น |
+| `MUSIC_CONTROL_URL` | คำนวณจาก `MUSIC_CONTROL_PORT` → `http://127.0.0.1:{MUSIC_CONTROL_PORT}` | ปลายทางที่ **API** ยิงหา bot — ยังแยกตัวแปรกันเพราะวันที่แยก bot ไปคนละเครื่อง ค่านี้ต้องเป็น host จริงส่วน port ที่ bot bind ยังเป็นค่าเดิม |
+| `MUSIC_CONTROL_TOKEN` | ว่าง | ความลับที่สองฝั่งต้องตรงกัน ≥16 ตัว · **ว่าง = ปิดเฉพาะหน้าจัดการคิว** คำสั่งใน Discord ยังทำงานปกติ |
 
 Frontend
 
@@ -367,8 +419,45 @@ Bot และ API อยู่ใน codebase เดียวกันแต่�
 | Entry point | ไฟล์ | Port | หมายเหตุ |
 |---|---|---|---|
 | API | `src/server.ts` | 3001 | REST API สำหรับ Dashboard — มาจาก `PORT` |
-| Bot | `src/bot.ts` | — | Long-running Gateway process ตาม NFR-01 |
+| Bot | `src/bot.ts` | 3002 | Long-running Gateway process ตาม NFR-01 · เปิด **music control server** บน `127.0.0.1:MUSIC_CONTROL_PORT` เพื่อให้ API สั่งงานคิวเพลงได้ ปิดเองเมื่อไม่ได้ตั้ง `MUSIC_CONTROL_TOKEN` |
 | Dashboard | `frontend/` (`next dev`) | 3000 | ปักด้วย `-p 3000` ที่ script ไม่ใช่ `PORT` — ดู [Environment Variables](#environment-variables) |
+
+### Music Control Bridge
+
+หน้า **Music → Queue** บน Dashboard ต้องอ่านและสั่งงานคิวเพลง แต่คิวอยู่ใน memory
+ของ process **bot** เท่านั้น (ดูเหตุผลที่ไม่เก็บลง DB ใน `modules/music/queue.ts`)
+ส่วน API เป็นคนละ process การ import โมดูลเดียวกันจึงได้ `Map` คนละก้อนที่ว่างเปล่าเสมอ
+
+```text
+Browser ──▶ API :3001                       ──▶ Bot :3002
+                    requireGuildAccess                    Bearer MUSIC_CONTROL_TOKEN
+                    (FR-AUTH-02)                                queue.ts / player.ts
+```
+
+| ฝั่ง | ไฟล์ | หน้าที่ |
+|---|---|---|
+| bot | `modules/music/control-server.ts` | Fastify บน `127.0.0.1:MUSIC_CONTROL_PORT` · ตรวจ token อย่างเดียว **ไม่ตรวจสิทธิ์ผู้ใช้** |
+| API | `modules/music/control-client.ts` | `fetch` พร้อม token + timeout · แยก "bot ไม่ตอบ" ออกจาก "bot ปฏิเสธ" |
+| API | `api/routes/music.ts` | `requireGuildAccess` → ฝากคำสั่ง → เขียน audit `MUSIC_CONTROLLED` |
+
+**ด่านสิทธิ์มีที่เดียวคือฝั่ง API** — `control-server.ts` เชื่อทุกคำขอที่ token ถูกต้อง
+จึงต้อง bind `127.0.0.1` และต้องมี `MUSIC_CONTROL_TOKEN` เสมอ ห้ามย้ายด่าน
+`requireGuildAccess` ไปไว้ที่ bot เพราะจะกลายเป็นสองที่ที่ตัดสินสิทธิ์เดียวกัน
+
+คำสั่งที่สะพานนี้ส่งได้: เติมคิว (รับทั้งลิงก์และคำค้น), ลบ, เลื่อนลำดับ, ล้างคิว,
+skip, stop, pause, resume, loop, shuffle, volume และ seek — ชุดเดียวกับที่ slash
+command ทำได้ ยกเว้นการพา bot เข้าห้อง ซึ่งหน้าเว็บทำไม่ได้ด้วยเหตุผลท้ายหัวข้อนี้
+
+**ขาด `MUSIC_CONTROL_TOKEN` = ปิดเฉพาะหน้าจัดการคิว** slash command ของเพลง
+ใน Discord ยังทำงานปกติ — จึงแยกเป็น `musicControlBlockers()` ไม่ปนกับ
+`systemMusicBlockers()` ที่เป็นเงื่อนไขของฟีเจอร์เพลงทั้งก้อน
+
+**ทำไมไม่ใช้ Redis** — `REDIS_URL` เป็นของไม่บังคับตาม DEC-06 ถ้าผูกหน้านี้ไว้กับ Redis
+ฟีเจอร์จะใช้ไม่ได้เลยบนการติดตั้ง instance เดียวซึ่งเป็นค่าเริ่มต้น ส่วน HTTP ใช้ Fastify
+ที่มีอยู่แล้วและไม่เพิ่ม dependency
+
+**หน้าเว็บสั่งให้ bot เข้าห้อง voice ไม่ได้** — คำสั่งเพลงผูกกับ "ห้องที่ผู้สั่งอยู่" ซึ่ง
+เป็นบริบทที่เว็บไม่มี การเติมเพลงจากหน้าเว็บจึงทำได้เฉพาะตอนที่ bot อยู่ในห้องแล้ว
 
 ### Runtime
 
@@ -380,8 +469,12 @@ type check เต็มรูปแบบ ไม่ใช่แค่ strip type
 ใน `dist/` ด้วย `bun`
 
 **port ไม่ได้มาจาก argv** — ไม่มีที่ไหนใน `src/` อ่าน `process.argv` เลย API ฟังตาม
-`env.HOST`/`env.PORT` ทางเดียว และ Bot ไม่ได้เปิด port ใด ๆ การใส่ flag อย่าง `-p 3001`
-ต่อท้าย script จึงไม่มีผล ต้องแก้ที่ไฟล์ env แทน
+`env.HOST`/`env.PORT` ทางเดียว และ Bot ฟังตาม `env.MUSIC_CONTROL_PORT` ทางเดียว
+การใส่ flag อย่าง `-p 3001` ต่อท้าย script จึงไม่มีผล ต้องแก้ที่ไฟล์ env แทน
+
+ตั้งแต่ Phase 7 **Bot เปิด port ด้วย** — ก่อนหน้านี้ไม่เปิดเลย มันคือ music control
+server ที่ bind `127.0.0.1` เท่านั้น ไม่ออกสู่ network และไม่มีด่านตรวจสิทธิ์ผู้ใช้
+(ดูหัวข้อ [Music Control Bridge](#music-control-bridge))
 
 **ห้ามใส่ `tsx` หรือ `ts-node` กลับเข้ามา** — CLI ของเครื่องมือกลุ่มนี้ spawn process ลูก
 ด้วย `process.execPath` แล้วส่ง flag ของ Node (`--import file:///…/loader.mjs`) ตามไปด้วย
@@ -402,10 +495,13 @@ type check เต็มรูปแบบ ไม่ใช่แค่ strip type
 | `src/modules/audit/` | Audit Log — เขียนแบบไม่ throw ออกไปกระทบ enforcement | ใช้งานได้ |
 | `src/modules/monitoring/` | SystemAlert + แจ้งผู้ดูแลเข้า Discord channel | Phase 2 เสร็จ |
 | `src/modules/music/` | เล่นเสียงจาก YouTube ในห้อง voice | Phase 7 |
+| `src/modules/voice-ops/` | ห้องชั่วคราว + AFK auto move — **สร้างและย้ายของจริงบน server** | Phase 4C |
+| `src/modules/reporting/` | บันทึกช่วงเวลาที่อยู่ในห้อง + รายงานการใช้ห้อง + รายงานผลของกฎ + CSV (ไม่บันทึกเสียง) | Phase 4C |
+| `src/modules/notifications/` | DM ถึงสมาชิก + บันทึกเข้าห้องของผู้ดูแล (mod-log) | Phase 4A + Ops |
 | `src/modules/settings/` | ตั้งค่าระดับ guild | Phase 2 เสร็จ |
-| `src/jobs/` | Background job — auto unlock, retention | in-process หรือ BullMQ |
+| `src/jobs/` | Background job — auto unlock, retention, สรุปประจำวัน | in-process หรือ BullMQ |
 | `src/database/` | Prisma client + query helper | มี client แล้ว |
-| `src/ai/` | AI Assistant — **ต้องแยกจาก enforcement path** ไม่ให้กระทบการบังคับใช้กฎ | มีชั้นตั้งค่า/คุมงบแล้ว ยังไม่เรียก OpenAI |
+| `src/ai/` | AI Assistant — **ต้องแยกจาก enforcement path** ไม่ให้กระทบการบังคับใช้กฎ | Phase 5 เสร็จ (ask, web, explain, summary, feedback) |
 | `src/shared/` | ของกลางที่ทั้ง API และ Bot ใช้ร่วมกัน | env, logger, shutdown, permission-bits |
 
 ### สองทางที่แก้ Discord permission ได้
@@ -432,7 +528,7 @@ Bot กับ API เป็นคนละ process จึงมีสองเ�
 | `VoiceCooldown` | สถานะการระงับ + `originalConnectState` + retry state |
 | `AuditLog` | Lock, Unlock, Rule change, Error |
 | `GuildExemption` | รายชื่อ user/role ที่ยกเว้น |
-| `GuildSettings` | notification channel, **AI prompt channel**, timezone, retention, สวิตช์การเตือน |
+| `GuildSettings` | notification channel, **mod-log channel**, timezone, retention, สวิตช์การเตือน, ค่าของ AI/เพลง/Voice Ops |
 | `VoiceWarning` | ประวัติการเตือนก่อนถึงเกณฑ์ |
 | `SystemAlert` | ปัญหาที่ผู้ดูแลต้องรู้ — permission หาย, gateway หลุด, unlock ล้มเหลว |
 | `AdminSession` | session ของ Dashboard — **ไม่เก็บ token ของผู้ใช้** |
@@ -440,6 +536,8 @@ Bot กับ API เป็นคนละ process จึงมีสองเ�
 | `AIRequestLog` | metadata ของทุกการเรียก AI — **ไม่เก็บ prompt/response** (FR-AI-12, DEC-AI-04) |
 | `AIFeedback` | ผู้ดูแลบอกว่าคำตอบมีประโยชน์หรือผิด (FR-AI-13) |
 | `BotGuild` | registry ของ Server ที่ Bot ติดตั้งอยู่ พร้อมสถานะและเวลา sync |
+| `TempVoiceChannel` | ห้องที่ bot สร้างให้ — คำตอบเดียวที่เชื่อได้ว่า "ห้องนี้ลบได้เมื่อว่าง" (Phase 4C) |
+| `VoiceSession` | ช่วงเวลาที่สมาชิกอยู่ในห้อง **ไม่บันทึกเสียงสนทนา** retention แยกของตัวเอง (Phase 4C) |
 
 `VoiceCooldown.activeKey` เป็น unique nullable — บังคับว่ามี cooldown `ACTIVE` ได้ครั้งละ 1 ต่อ `guildId + channelId + userId` โดยไม่ต้องใช้ partial index
 
@@ -479,7 +577,7 @@ bunx prisma migrate status
 |---|---|
 | `tsconfig.json` | ESM + `moduleResolution: NodeNext` + `verbatimModuleSyntax` |
 | `eslint.config.mjs` | flat config พร้อม type-aware rules |
-| `.env.example` | ต้นแบบของ `.env.local` — เพิ่ม env ใหม่ต้องเพิ่มที่นี่และที่ `src/shared/env.ts` ด้วย |
+| `.env.example` | ต้นแบบของ `.env` — เพิ่ม env ใหม่ต้องเพิ่มที่นี่และที่ `src/shared/env.ts` ด้วย |
 | `prisma/schema.prisma` | แก้แล้วต้องทำตามขั้นตอนใน [Migration](#migration) — **ห้ามรัน `prisma migrate dev`** |
 
 **ข้อควรระวัง:** โปรเจกต์เป็น ESM — import ไฟล์ภายในโปรเจกต์ต้องลงท้าย `.js` เช่น `import { env } from './shared/env.js'` แม้ไฟล์จริงจะเป็น `.ts`
@@ -516,7 +614,8 @@ requirements doc วางแผนให้มี `src/features/` และ `sr
 | `bun run build` | build backend แล้วต่อด้วย frontend |
 | `bun run start` | รัน production build ทั้ง 3 process |
 | `bun run lint` | lint ทั้งสอง subproject |
-| `bun run typecheck` | typecheck backend |
+| `bun run typecheck` | typecheck ทั้งสอง subproject |
+| `bun run typecheck:backend` / `typecheck:web` | typecheck แยกทีละตัว |
 | `bun run install:all` | ลง dependency ของทั้งสอง subproject |
 
 ### backend/
@@ -539,6 +638,7 @@ requirements doc วางแผนให้มี `src/features/` และ `sr
 | Script | ทำอะไร |
 |---|---|
 | `dev` / `build` / `start` | Next.js ปกติ |
+| `typecheck` | `tsc --noEmit` — Next.js ไม่มีให้มาเอง ถ้าไม่มี script นี้ type ของ frontend จะถูกตรวจตอน `next build` เท่านั้น |
 | `lint` | ESLint |
 
 ---
@@ -564,14 +664,9 @@ requirements doc วางแผนให้มี `src/features/` และ `sr
 
 | ยังไม่มี | จะอยู่ที่ไหน | Phase |
 |---|---|---|
-| Slash command `/status`, `/voice-rules`, `/my-voice-history`, `/appeal` | `backend/src/bot/commands/` | 4A |
-| DM แจ้งตอน lock และ unlock (DEC-04) | `backend/src/bot/` | 4A |
-| `/voice-status`, `/voice-unlock`, Appeal review | `backend/src/bot/commands/` | 4B |
-| Scheduled rules ตามวันเวลา, Progressive cooldown | `backend/src/modules/voice-guard/` | 4B |
-| Temporary voice channel, Queue, AFK auto move | `backend/src/modules/voice-ops/` | 4C |
-| Voice session tracking + รายงาน + CSV export | `backend/src/modules/reporting/` | 4C |
-| OpenAI SDK, Explain Lock, Daily summary | `backend/src/ai/` | 5 |
-| NL query, Anomaly insight, Rule recommendation | `backend/src/ai/` | 6 |
+| Queue หรือ Waiting Room ของห้อง voice | `backend/src/modules/voice-ops/` | 4C |
+| Anomaly insight, Appeal summary, Rule recommendation + Human confirmation | `backend/src/ai/` | 6 |
+| Evaluation dataset และ prompt regression test ของ AI | `backend/src/ai/` | 6 |
 | Multi-server platform, Billing (**ขัดกับหัวข้อ 2.2**) | — | 7 |
 | OpenAPI spec เพื่อ generate type ให้ frontend | `backend/src/api/` | — |
 | Test setup | ทั้งสอง subproject | — |
@@ -582,6 +677,18 @@ requirements doc วางแผนให้มี `src/features/` และ `sr
 
 | วันที่ | การเปลี่ยนแปลง |
 |---|---|
+| 2026-08-28 | **Overview กับ Reports ตอบคนละคำถาม** — Overview ตอบว่า "ตอนนี้มีอะไรต้องทำไหม" จึงเขียน `GET /stats` ใหม่เป็นสามกลุ่ม (`queue` / `live` / `last24h` พร้อมยอดของ 24 ชม. ก่อนหน้าไว้เทียบ) เพิ่มคิวที่เดิมมองไม่เห็นจนกว่าจะเข้าไปเปิดหน้านั้นเอง (คำร้องที่รอตัดสิน, cooldown สถานะ `FAILED` ที่ไม่หายเองตามเวลา) และ**เติมชื่อห้องให้ `topChannels`** ที่เดิมส่งกลับแค่ snowflake ให้หน้าเว็บแสดงดิบ ๆ · ตัดการ์ด Export configuration ออกเพราะซ้ำกับ Settings และใช้ `<a href>` ข้าม origin ซึ่งเป็นวิธีที่ `settings/page.tsx` เลิกใช้ไปแล้ว · Reports ตอบว่า "กฎที่ตั้งไว้ได้ผลไหม" จึงเพิ่ม `modules/reporting/enforcement-service.ts` + `GET /reports/enforcement` (กรวย event → เตือน → ระงับ → คำร้อง → อนุมัติ, คำเตือนที่ส่งไม่ถึง, ยอดต่อห้องเทียบกับกฎของห้องนั้น, คนที่ถูกระงับซ้ำ, เหตุผลที่ event ถูกตัดออก, ความน่าเชื่อถือของการปลดล็อก) และเพิ่ม `byHour` (ตารางชั่วโมง × วัน) กับยอดของช่วงก่อนหน้าให้ `GET /reports/voice` · ทั้งสอง endpoint ส่ง retention ของตารางที่ตัวเองอ่านกลับมาด้วย เพราะช่วงที่ยาวเกินอายุข้อมูลจะดูเหมือน "ไม่มีคนใช้" แทนที่จะเป็น "ข้อมูลถูกลบไปแล้ว" |
+| 2026-08-28 | เพิ่ม script `typecheck` ให้ `frontend/package.json` (`tsc --noEmit`) และเปลี่ยน `typecheck` ที่ root จากที่ชี้ backend อย่างเดียวเป็น `typecheck:backend` + `typecheck:web` ตามแบบแผนเดียวกับ `lint`/`build` — เดิม `bun run typecheck` ที่ root ตรวจแค่ครึ่งโปรเจกต์แล้วรายงานว่าผ่าน ซึ่งอ่านได้ว่าทั้งโปรเจกต์ผ่าน · frontend ไม่มี typecheck ของตัวเองเลย type จึงถูกตรวจตอน `next build` เท่านั้น |
+| 2026-08-28 | **Operations** — เพิ่ม `modules/notifications/mod-log.ts` ประกาศ lock/unlock/appeal เข้าห้องของผู้ดูแล (`GuildSettings.modLogChannelId`) โดยส่งผ่าน **REST ไม่ใช่ gateway client** เพราะเหตุการณ์ครึ่งหนึ่งเกิดใน process ของ API ที่ไม่มี client · ขยาย `sendChannelMessage()` ให้รับ `suppressMentions` แทนการเพิ่มฟังก์ชันตัวที่สอง (มีอยู่แล้วในไฟล์) และ mod-log ปิด mention ทั้งหมดเพราะคนที่ถูกระงับได้ DM ไปแล้ว ไม่ควรถูกเรียกชื่อซ้ำในห้องที่ตัวเองเข้าไม่ได้ · เพิ่ม `/diagnostics` (`bot/commands/diagnostics-command.ts`) ตรวจสิทธิ์ระดับ server, สิทธิ์รายห้อง**เฉพาะห้องที่มีกฎเปิดอยู่**, ค่าที่ตั้งไว้ยังชี้ไปห้องที่มีอยู่จริงไหม และงานที่ค้าง — ตอบคำถามที่เดิมรู้ตอนบังคับกฎล้มไปแล้วหนึ่งครั้ง · เพิ่ม `api/routes/config.ts` export/import การตั้งค่าเป็น JSON โดย **ไม่มี credential และไม่มีประวัติของสมาชิก** (AC-AI-06 + retention ตาม §11) และ import เป็น merge ไม่ใช่ replace เพราะไฟล์เก่าหนึ่งไฟล์ไม่ควรลบงานทั้งเดือนได้ด้วยการกดผิดครั้งเดียว · audit action `CONFIG_EXPORTED`/`CONFIG_IMPORTED` · หน้า Settings เพิ่มช่อง mod-log และปุ่ม Download/Restore |
+| 2026-08-28 | **AI ระยะ 5 ที่ค้างอยู่** — เพิ่ม `/why` (Explain Lock) ที่อธิบายการระงับจาก **หลักฐานของครั้งนั้นจริง ๆ**: แถว cooldown, กฎ ณ `lockedAt` (ไม่ใช่กฎตอนนี้ ไม่งั้นตัวเลขไม่ตรงกับที่เกิดขึ้น) และ event ในหน้าต่างเวลาพร้อม `ignoredReason` · สมาชิกทั่วไปถามเรื่องของตัวเองได้เพราะ prompt ไม่มีข้อมูลของคนอื่นเลย ต่างจาก `/ai` ที่ป้อนภาพรวมทั้ง server · เพิ่มสรุปประจำวัน (`ai/services/summary-service.ts`) โพสต์เข้า mod-log วันละครั้งตาม `GuildSettings.timezone` โดย **กันส่งซ้ำด้วย `AIRequestLog` ที่มีอยู่แล้ว ไม่เพิ่มตารางสถานะใบที่สอง** และเขียน log ก่อนส่งเพื่อให้ความล้มเหลวจบที่ "เงียบไปหนึ่งวัน" ไม่ใช่สแปม · เพิ่มปุ่ม 👍/👎 ใต้คำตอบ AI (`feedback-service.ts` + branch `isButton()` ใน `interaction-create.ts`) — ตาราง `AIFeedback` มีมาตั้งแต่ Phase 5 แต่ไม่เคยมีโค้ดไหนเขียนลงไปได้เลย มีแต่ retention job ที่ลบมันทิ้ง · ดึง `record()`/`recordTranscript()` ออกจาก `ask-service.ts` เป็น `ai/services/request-log.ts` ให้ทั้งสามฟีเจอร์ใช้ร่วมกัน · env `AI_DAILY_SUMMARY_ENABLED`/`AI_DAILY_SUMMARY_HOUR` และ `shared/time.ts` เพิ่ม `hourIn()`/`startOfDayIn()` |
+| 2026-08-28 | **Phase 4C — Voice Operations** — เพิ่ม `modules/voice-ops/` (temp channel แบบ join-to-create, AFK auto move, ทะเบียน system move) และ `modules/reporting/` (session tracking + รายงาน + CSV), model `TempVoiceChannel`/`VoiceSession`, คอลัมน์ `GuildSettings` 10 ตัว, enum value `LeaveIgnoreReason.SYSTEM_MOVE` และ migration `20260828000000_phase4c_voice_ops` · **การย้ายที่ bot สั่งเองต้องไม่ถูกนับเป็นการออกของสมาชิก** — เดิมพึ่ง `detectModeratorAction()` ซึ่งใช้ได้ต่อเมื่อ `IGNORE_MODERATOR_MOVES` เปิดและ bot มีสิทธิ์ View Audit Log ขาดข้อใดข้อหนึ่งแล้วคนที่ถูก bot ย้ายไปห้อง AFK จะโดนระงับ จึงเพิ่ม `system-move.ts` ที่รู้แน่นอนเพราะเราเป็นคนสั่งเอง · ห้องชั่วคราว **ไม่ให้ `Manage Channel` กับเจ้าของห้อง** เพราะสิทธิ์นั้นลบ overwrite ที่บังคับกฎอยู่ได้ = คนที่ถูกระงับปลดตัวเองได้ (ขัด BR-03 และ AC-01) · `bot/events/voice-ops.ts` เป็น listener ตัวที่สามแยกจาก rule engine ด้วยหลักเดียวกับ watcher ของเพลง · `api/routes/reports.ts` + หน้า `reports/` และ `voice-ops/` บน Dashboard · retention ของ session แยกจาก voice event เพราะรายงานต้องย้อนได้ไกลกว่าข้อมูลที่ใช้บังคับกฎ |
+| 2026-08-28 | **ฟีเจอร์เพลงครบชุด** — `/play` รับคำค้นแล้ว (`ytsearch` + autocomplete ที่ cache ผล 30 วินาที เพราะ Discord ยิงทุกปุ่มที่พิมพ์) และเพิ่ม `/pause` `/resume` `/nowplaying` `/loop` `/shuffle` `/volume` `/seek` `/remove` `/move` `/clear` — สี่ตัวหลังเรียกฟังก์ชันที่ `player.ts` มีอยู่แล้วแต่เข้าถึงได้จาก Dashboard ทางเดียว · `/remove` กับ `/move` เลือกเพลงผ่าน autocomplete ที่ส่ง **id ไม่ใช่ลำดับ** ด้วยเหตุผลเดียวกับฝั่ง Dashboard · **ความดังใส่ที่ ffmpeg ไม่ใช่ `inlineVolume`** เพราะท่อคาย Ogg/Opus มาแล้ว ผลคือการปรับเสียงต้องสร้างท่อใหม่ที่ตำแหน่งเดิม (`restartCurrent()` สร้างท่อใหม่ให้ได้ก่อนแล้วค่อยฆ่าท่อเก่า ไม่งั้น `Idle` จะพา `advance()` ไปข้ามเพลง) และได้ `/seek` มาด้วยเพราะใช้กลไกเดียวกัน · `suppressLoopOnce` กันสองกรณีที่การวนซ้ำจะกลายเป็นบั๊ก: เพลงที่เล่นไม่ได้จะวนไม่รู้จบ และ `/skip` จะไม่มีผลอะไรเลยในโหมด loop เพลงเดียว · สะพาน control เพิ่มปลายทางของคำสั่งใหม่ครบ และหน้า Music บน Dashboard ได้ปุ่ม pause/loop/shuffle/volume |
+| 2026-08-28 | `DISCORD_OAUTH_REDIRECT_URI` และ `MUSIC_CONTROL_URL` เลิกใช้ `.default()` ที่เขียนเลข port ตายตัว — ย้ายไปคำนวณจาก `PORT` และ `MUSIC_CONTROL_PORT` ที่ `withDerivedUrls()` หลัง parse เพราะ `.default()` ของ zod เห็นได้แค่ค่าของ field ตัวเอง อ้าง sibling ไม่ได้ ทางเดียวคือเขียนเลข port ซ้ำ ซึ่งทำให้ค่าเดียวกันอยู่สองที่แล้วเพี้ยนแยกกันวันที่แก้ที่เดียว · เดิมตั้ง `PORT=8080` ตอน deploy แล้ว redirect URI ยังชี้ `3001` เงียบ ๆ OAuth callback พังโดยไม่มี error · ตั้งค่า env ทั้งสองเองยังชนะการคำนวณตามปกติ · ยืนยันด้วยการ dump ค่าทั้ง 54 ตัวว่าค่าเดิมไม่เปลี่ยน แล้วทดสอบ override port เห็น URL ตามไปจริง |
+| 2026-08-28 | แก้ชื่อไฟล์ env ที่อ้างในเอกสารและข้อความ error ให้ตรงของจริง — ไฟล์ที่มีอยู่จริงคือ `backend/.env` และ `frontend/.env` ไม่ใช่ `.env.local` (Bun และ Next.js อ่านทั้งสองชื่อ จึงไม่มีอะไรพัง แต่เอกสารชี้ผิดชื่อมาตลอด) · แก้ 16 จุดใน `AGENTS.md`, `PROJECT_STRUCTURE.md`, `.env`/`.env.example` ที่ root, `backend/README.md`, `backend/src/shared/env.ts`, `backend/src/bot/index.ts` และข้อความบน Dashboard ที่หน้า Music ทั้งสองหน้า ซึ่งบอกผู้ดูแลให้ไปแก้ไฟล์ที่ไม่มีอยู่ |
+| 2026-08-28 | ไฟล์ `.env` ทั้งสี่เหลือเฉพาะตัวแปรที่ต้องตั้งเอง — ลบ 36 ตัวที่เขียนค่าซ้ำกับ `.default()` ใน schema (30 ตัว) และบรรทัดที่เว้นค่าว่างไว้ (`DEV_GUILD_ID`, `REDIS_URL`, `OPENAI_BASE_URL`, `AI_MODEL_CATALOG`) ออก จาก 54 เหลือ 18 ตัว · ยืนยันด้วยการ dump ค่า `env` ทั้ง 54 ตัวก่อน/หลังแล้ว diff ว่าไม่มีค่าไหนเปลี่ยน · เหตุผล: ค่าที่เขียนซ้ำกับ default กลายเป็นค่าที่ต้องซิงก์มือกับ schema แล้วค้างเป็นค่าเก่าเงียบ ๆ ตอนที่ `.default()` ถูกแก้ — `MUSIC_CONTROL_PORT`/`MUSIC_CONTROL_URL` เคยหลุดจาก `backend/.env` มาตลอดโดยไม่มีใครรู้เพราะ default บังเอิญตรงกัน · ตาราง Environment Variables กลายเป็นรายการเต็มที่เดียว จึงเพิ่มแถวที่หายไป 4 ตัว (`DEV_GUILD_ID`, `VOICE_GUARD_PROGRESSIVE_ENABLED`, `VOICE_GUARD_PROGRESSIVE_STEPS`, `VOICE_GUARD_ESCALATION_RESET_SECONDS`) และลบแถวตกค้าง `LEAVE_GRACE_PERIOD_SECONDS` ที่เลิกใช้ไปแล้ว · แก้ชื่อไฟล์ที่ backend อ่านจริงในเอกสารจาก `backend/.env.local` เป็น `backend/.env` ให้ตรงของจริง · กฎบังคับ 2 ใน `AGENTS.md` เขียนใหม่ตามนโยบายนี้ |
+| 2026-08-28 | หน้า **Commands** ใต้กลุ่ม System — รายการ slash command ทั้ง 25 ตัวแยกหมวด (Members 4 · Moderation 4 · Music 14 · AI 2 · System 1) พร้อม option, ตัวอย่างที่พิมพ์ได้จริง, ใครเรียกได้ และคำสั่งที่ต้องอยู่ห้อง voice เดียวกับ bot · `GET /api/commands` (`api/routes/commands.ts`) **อ่านจาก `commands` ใน `bot/commands/index.ts` ซึ่งเป็น array เดียวกับที่ `registerCommands()` ส่งขึ้น Discord** เอกสารจึงไม่มีทางไม่ตรงกับของจริง — และ `category`/`access` เป็น field **บังคับ** ของ `CommandDefinition` ทำให้ `tsc` ไม่ผ่านจนกว่าคำสั่งใหม่จะประกาศหมวดของตัวเอง แทนที่จะหลุดหายไปจากเอกสารเงียบ ๆ · route ใช้ `await import()` ในตัว handler ไม่ใช่ที่หัวไฟล์ เพราะ registry ลาก `@discordjs/voice` มาด้วย ซึ่ง process ของ API ไม่เคยต้องใช้ · endpoint ใช้ `requireUser` ไม่ใช่ `requireGuildAccess` เพราะคำตอบไม่มีข้อมูลของ guild ไหนเลย และเจตนาไม่อ่าน setting ของ guild เพื่อไม่ให้ API ต้องรู้จักพาธ binary ของเพลง |
+| 2026-08-28 | หน้าจัดการคิวเพลงบน Dashboard — เพิ่มเมนู **Music** (`music/page.tsx` ดูสถานะ/เติม/ลบ/เลื่อนลำดับ/skip/stop และ `music/settings/page.tsx` เปิดปิดฟีเจอร์ + role + เพดานความยาว) · เพิ่มสะพาน API↔bot เพราะคิวอยู่ใน memory ของ process bot: `modules/music/control-server.ts` (Fastify บน `127.0.0.1`, **Bot เปิด port เป็นครั้งแรก**), `modules/music/control-client.ts` และ `api/routes/music.ts` ที่ทุก endpoint ผ่าน `requireGuildAccess` · env `MUSIC_CONTROL_PORT`/`MUSIC_CONTROL_URL`/`MUSIC_CONTROL_TOKEN` โดยแยก `musicControlBlockers()` จาก `systemMusicBlockers()` เพื่อไม่ให้การลืมตั้ง token ไปล้ม `/play` ใน Discord · แถวในคิวมี `id` คงที่แล้ว (`queue.ts`) เพราะคำสั่งลบ/เลื่อนเดินทางข้าม process การอ้างด้วยลำดับจะไปโดนเพลงผิดตัวเมื่อคิวเลื่อนระหว่างทาง · เพิ่ม audit action `MUSIC_CONTROLLED` และปิดช่องที่ `musicAllowedRoleIds` ไม่เคยถูกตรวจว่า role อยู่ใน guild นี้จริง |
+| 2026-08-28 | ฟีเจอร์เพลงเล่นได้จริงครั้งแรก — เพิ่ม env `MUSIC_YTDLP_JS_RUNTIME` (blocker ระดับระบบตัวที่ 3) เพราะ yt-dlp ต้องมี JS runtime ภายนอกไปถอดลายเซ็น URL ของ YouTube ไม่งั้น metadata ผ่านแต่โหลดเสียงตาย `HTTP 403` โดยไม่มี error ให้ผู้ใช้เห็น · `resolver.ts` รวม argument ของ yt-dlp ไว้ที่ `sharedYtdlpArgs()` ที่เดียวให้ขา metadata กับขาเล่นเห็น format ชุดเดียวกัน, ปักหมุด `player_client=web_safari,mweb,tv_simply` เพราะ client ค่าเริ่มต้นประกาศ format เสียงล้วนที่ YouTube บังคับ PO Token แล้ว 403 และเปลี่ยน format selector เป็น `bestaudio[ext=webm]/bestaudio/18/best` โดยยอมรับ stream ที่มีวิดีโอปนแล้วให้ ffmpeg ตัดด้วย `-vn` · `verifyMusicBinaries()` ตรวจพาธของ runtime ตอน boot ผ่าน `verifyJsRuntime()` ที่แยกออกมาเพราะค่าเป็น `RUNTIME[:PATH]` ไม่ใช่พาธล้วน |
 | 2026-08-27 | Phase 7 — เล่นเสียงจาก YouTube ในห้อง voice · เพิ่ม dependency `@discordjs/voice` + `libsodium-wrappers`, โฟลเดอร์ `modules/music/` (`config.ts`, `resolver.ts`, `queue.ts`, `player.ts`), `bot/commands/music-commands.ts` (`/play` `/skip` `/stop` `/queue`), env `MUSIC_*` 6 ตัว, คอลัมน์ `GuildSettings.musicEnabled`/`musicAllowedRoleIds`/`musicMaxDurationSeconds` และ migration `20260827050000_add_music_settings` · **ไม่ต้องมี native addon** เพราะให้ ffmpeg คาย Ogg/Opus แล้วส่ง `StreamType.OggOpus` ซึ่ง spike พิสูจน์แล้วว่ารันบน Bun ได้ (voice server เลือก `aead_aes256_gcm_rtpsize` ที่ `node:crypto` ของ Bun มีให้ครบ) · `voice-state-update.ts` ตัด event ของ bot ทิ้งก่อนเข้า rule engine เพราะ `onJoin()` เขียน `VoiceActivity` ก่อนที่ใครจะเช็ค exemption ทำให้ประวัติมีขยะปนทุกครั้งที่ bot เข้าออกห้อง |
 | 2026-08-27 | backend เพิ่ม script `dev:server` และเปลี่ยน `dev` ให้รัน API + Bot พร้อมกันด้วย `concurrently` (เพิ่มเป็น devDependency ของ backend) — root `dev:api` ชี้ไป `dev:server` แทน `dev` เพื่อไม่ให้ bot ขึ้นซ้อนสองตัว |
 | 2026-08-27 | `bun run dev` ที่ root ใช้งานได้อีกครั้ง — ปักพอร์ต frontend เป็น `-p 3000` ที่ `dev`/`start` ของ `frontend/package.json` หลังพบว่า Bun โหลด `.env` ที่ root (cwd) แล้วส่ง `PORT=3001` ต่อให้ `next dev` ที่ `concurrently` spawn ทำให้ Next ยึด 3001 ก่อน API แล้ว API เด้ง `EADDRINUSE` และ `-k` ก็ฆ่า bot ตามไปด้วย จน `/ai` ขึ้น "The application did not respond" · แก้คำอธิบาย root `.env` ในหัวข้อ Environment Variables ที่เคยระบุว่าไม่มี process ไหนอ่าน และเพิ่มแถว Dashboard ในตาราง Entry Points |

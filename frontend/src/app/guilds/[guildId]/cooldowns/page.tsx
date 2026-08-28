@@ -2,7 +2,7 @@
 
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Badge, Button, Card, Empty, ErrorBox, inputClass, Spinner } from "@/components/ui";
+import { Badge, Button, Card, Chip, Empty, ErrorBox, inputClass, Spinner } from "@/components/ui";
 import { useApi } from "@/hooks/use-api";
 import { apiFetch, ApiError } from "@/lib/api";
 import { UserLabel } from "@/components/user-label";
@@ -31,12 +31,31 @@ const STATUS_TABS: { value: CooldownStatus; label: string }[] = [
 function useClock(active: boolean): number {
   const [now, setNow] = useState(() => Date.now());
 
+  /**
+   * ## ทำไมการล้างค่าค้างต้องอยู่ใน `setTimeout` ไม่ใช่ใน body ของ effect
+   *
+   * ค่า `now` ค้างอยู่ที่เวลาที่หยุด tick ครั้งก่อน พอกลับมาแท็บนี้จึงต้องล้างก่อน
+   * ไม่ให้เห็นเวลาเก่าค้างหนึ่งวินาที เดิมเรียก `setNow(Date.now())` ตรง ๆ ใน effect
+   * ซึ่งเป็น setState แบบ synchronous ที่ทำให้ React render ซ้อนรอบทันที
+   * (`react-hooks/set-state-in-effect`)
+   *
+   * ทางที่ดูสั้นกว่าคือ `return Date.now()` ตอน render ไปเลย แต่ `react-hooks/purity`
+   * ห้ามเรียกฟังก์ชันที่ไม่ pure ระหว่าง render เพราะค่าจะไม่คงที่ระหว่างรอบ render
+   * ของ concurrent rendering
+   *
+   * `setTimeout(…, 0)` ทำให้ setState ไปเกิดใน callback รอบถัดไปแทน ได้ทั้งค่าที่สด
+   * และไม่ผิดกฎทั้งสองข้อ ผู้ใช้มองไม่เห็นความต่างเพราะเป็นแค่ macrotask เดียว
+   */
   useEffect(() => {
     if (!active) return;
 
-    setNow(Date.now());
+    const immediate = setTimeout(() => setNow(Date.now()), 0);
     const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
+
+    return () => {
+      clearTimeout(immediate);
+      clearInterval(timer);
+    };
   }, [active]);
 
   return now;
@@ -190,8 +209,8 @@ function ReleaseForm({
       {error && <ErrorBox message={error} />}
 
       <div className="flex gap-2">
-        <Button onClick={submit} disabled={busy || reason.trim().length < 3}>
-          {busy ? "Releasing…" : "Confirm release"}
+        <Button onClick={submit} disabled={reason.trim().length < 3} loading={busy}>
+          Confirm release
         </Button>
         <Button variant="secondary" onClick={onDone} disabled={busy}>
           Cancel
@@ -222,12 +241,16 @@ export default function CooldownsPage() {
    */
   const hasExpired = isActiveTab && rows.some((row) => new Date(row.expiresAt).getTime() <= now);
 
+  // ดึง reload ออกมาเป็นตัวแปรก่อน เพื่อให้ dependency เป็นฟังก์ชันตัวนั้นตรง ๆ
+  // ไม่ใช่ member access ที่ exhaustive-deps ต้องขอทั้ง object
+  const { reload: reloadCooldowns } = cooldowns;
+
   useEffect(() => {
     if (!hasExpired) return;
 
-    const timer = setInterval(() => cooldowns.reload(), 10_000);
+    const timer = setInterval(() => reloadCooldowns(), 10_000);
     return () => clearInterval(timer);
-  }, [hasExpired, cooldowns.reload]);
+  }, [hasExpired, reloadCooldowns]);
 
   return (
     <Card
@@ -236,17 +259,13 @@ export default function CooldownsPage() {
       actions={
         <div className="flex flex-wrap gap-1">
           {STATUS_TABS.map((tab) => (
-            <button
+            <Chip
               key={tab.value}
+              active={status === tab.value}
               onClick={() => setStatus(tab.value)}
-              className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
-                status === tab.value
-                  ? "bg-accent text-on-accent"
-                  : "border border-line hover:bg-line/40"
-              }`}
             >
               {tab.label}
-            </button>
+            </Chip>
           ))}
         </div>
       }
@@ -274,7 +293,8 @@ export default function CooldownsPage() {
               <Badge tone="info">Restores to {cooldown.originalConnectState}</Badge>
 
               <Button
-                variant="secondary"
+                size="sm"
+                variant="ghost"
                 onClick={() =>
                   setEvidenceId(evidenceId === cooldown.id ? null : cooldown.id)
                 }
@@ -283,7 +303,7 @@ export default function CooldownsPage() {
               </Button>
 
               {cooldown.status === "ACTIVE" && releasingId !== cooldown.id && (
-                <Button variant="secondary" onClick={() => setReleasingId(cooldown.id)}>
+                <Button size="sm" variant="secondary" onClick={() => setReleasingId(cooldown.id)}>
                   Release
                 </Button>
               )}

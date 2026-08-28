@@ -2,14 +2,24 @@
 
 import { useParams } from "next/navigation";
 import { useState } from "react";
-import { Badge, Button, Card, Empty, ErrorBox, inputClass, Spinner } from "@/components/ui";
+import { Badge, Button, Card, Chip, Empty, ErrorBox, inputClass, Spinner } from "@/components/ui";
 import { useApi } from "@/hooks/use-api";
 import { apiFetch, ApiError } from "@/lib/api";
 import { UserLabel } from "@/components/user-label";
 import { formatDateTime, formatRelative } from "@/lib/format";
 import type { Appeal, AppealStatus, VoiceChannelRow } from "@/lib/types";
 
-const STATUS_TABS: { value: AppealStatus; label: string }[] = [
+/**
+ * `ALL` ไม่ใช่ค่าของ API — เป็นการ **ไม่ส่ง** `status` ไปเลย
+ *
+ * หน้านี้เก็บคำร้องทุกใบไว้เป็นประวัติ ไม่ได้ลบทิ้งหลังตัดสิน การจะย้อนดูว่าเคย
+ * ตัดสินอะไรไปบ้างจึงต้องมีมุมที่เห็นทุกสถานะพร้อมกัน — backend เรียง PENDING
+ * ขึ้นก่อนอยู่แล้ว (ลำดับของ enum) ใบที่ยังไม่ตัดสินจึงไม่จมอยู่ท้ายรายการ
+ */
+type StatusFilter = AppealStatus | "ALL";
+
+const STATUS_TABS: { value: StatusFilter; label: string }[] = [
+    { value: "ALL", label: "All" },
     { value: "PENDING", label: "Pending" },
     { value: "APPROVED", label: "Approved" },
     { value: "REJECTED", label: "Rejected" },
@@ -61,11 +71,20 @@ function ReviewForm({
             {error && <ErrorBox message={error} />}
 
             <div className="flex flex-wrap gap-2">
-                <Button onClick={() => submit("APPROVE")} disabled={busy !== null}>
-                    {busy === "APPROVE" ? "Approving…" : "Approve & release"}
+                <Button
+                    onClick={() => submit("APPROVE")}
+                    disabled={busy !== null}
+                    loading={busy === "APPROVE"}
+                >
+                    Approve &amp; release
                 </Button>
-                <Button variant="danger" onClick={() => submit("REJECT")} disabled={busy !== null}>
-                    {busy === "REJECT" ? "Rejecting…" : "Reject"}
+                <Button
+                    variant="danger"
+                    onClick={() => submit("REJECT")}
+                    disabled={busy !== null}
+                    loading={busy === "REJECT"}
+                >
+                    Reject
                 </Button>
                 <Button variant="secondary" onClick={onDone} disabled={busy !== null}>
                     Cancel
@@ -82,11 +101,12 @@ function ReviewForm({
 
 export default function AppealsPage() {
     const { guildId } = useParams<{ guildId: string }>();
-    const [status, setStatus] = useState<AppealStatus>("PENDING");
+    // เริ่มที่ PENDING เพราะเป็นใบที่ต้องลงมือทำ ส่วน All ไว้ย้อนดูประวัติ
+    const [status, setStatus] = useState<StatusFilter>("PENDING");
     const [reviewingId, setReviewingId] = useState<string | null>(null);
 
     const appeals = useApi<{ appeals: Appeal[] }>(
-        `/api/guilds/${guildId}/appeals?status=${status}`,
+        `/api/guilds/${guildId}/appeals${status === "ALL" ? "" : `?status=${status}`}`,
     );
 
     // API ส่ง channelId ดิบมา ไม่ได้ join ชื่อห้องให้ จึงแปลงเองจากรายการห้อง
@@ -103,24 +123,24 @@ export default function AppealsPage() {
             actions={
                 <div className="flex flex-wrap gap-1">
                     {STATUS_TABS.map((tab) => (
-                        <button
+                        <Chip
                             key={tab.value}
+                            active={status === tab.value}
                             onClick={() => setStatus(tab.value)}
-                            className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
-                                status === tab.value
-                                    ? "bg-accent text-on-accent"
-                                    : "border border-line hover:bg-line/40"
-                            }`}
                         >
                             {tab.label}
-                        </button>
+                        </Chip>
                     ))}
                 </div>
             }
         >
             {appeals.loading && <Spinner />}
             {appeals.error && <ErrorBox message={appeals.error.message} />}
-            {!appeals.loading && rows.length === 0 && <Empty>No appeals with this status</Empty>}
+            {!appeals.loading && rows.length === 0 && (
+                <Empty>
+                    {status === "ALL" ? "No appeals yet" : "No appeals with this status"}
+                </Empty>
+            )}
 
             <ul className="divide-y divide-line">
                 {rows.map((appeal) => (
@@ -147,7 +167,11 @@ export default function AppealsPage() {
                             </span>
 
                             {appeal.status === "PENDING" && reviewingId !== appeal.id && (
-                                <Button variant="secondary" onClick={() => setReviewingId(appeal.id)}>
+                                <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    onClick={() => setReviewingId(appeal.id)}
+                                >
                                     Review
                                 </Button>
                             )}

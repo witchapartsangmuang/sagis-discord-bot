@@ -50,6 +50,23 @@ export type GuildSettingsView = {
     musicAllowedRoleIds: string[];
     /** null = ใช้เพดานความยาวของระบบ */
     musicMaxDurationSeconds: number | null;
+
+    /** Phase 4C — null = ปิด join-to-create เพราะไม่มีห้อง hub ให้เฝ้า */
+    tempVoiceHubChannelId: string | null;
+    /** null = สร้างห้องใน category เดียวกับห้อง hub */
+    tempVoiceCategoryId: string | null;
+    tempVoiceNameTemplate: string;
+    /** 0 = ไม่จำกัดจำนวนคน */
+    tempVoiceUserLimit: number;
+    afkAutoMoveEnabled: boolean;
+    /** null = ใช้ห้อง AFK ที่ตั้งไว้ใน server settings ของ Discord */
+    afkChannelId: string | null;
+    afkTimeoutSeconds: number;
+    /** Phase 4C — บันทึกช่วงเวลาที่อยู่ในห้อง ไม่บันทึกเสียงสนทนา */
+    sessionTrackingEnabled: boolean;
+    sessionRetentionDays: number;
+    /** null = ไม่ประกาศการบังคับใช้กฎลงห้องไหน */
+    modLogChannelId: string | null;
 };
 
 /** field ที่แก้ผ่าน `PATCH /settings` ได้ — ไม่รวม credential โดยเจตนา */
@@ -74,6 +91,16 @@ export type GuildSettingsPatch = Partial<
         | 'musicEnabled'
         | 'musicAllowedRoleIds'
         | 'musicMaxDurationSeconds'
+        | 'tempVoiceHubChannelId'
+        | 'tempVoiceCategoryId'
+        | 'tempVoiceNameTemplate'
+        | 'tempVoiceUserLimit'
+        | 'afkAutoMoveEnabled'
+        | 'afkChannelId'
+        | 'afkTimeoutSeconds'
+        | 'sessionTrackingEnabled'
+        | 'sessionRetentionDays'
+        | 'modLogChannelId'
     >
 >;
 
@@ -95,6 +122,16 @@ const DEFAULTS = {
     musicEnabled: false,
     musicAllowedRoleIds: [] as string[],
     musicMaxDurationSeconds: null,
+    tempVoiceHubChannelId: null,
+    tempVoiceCategoryId: null,
+    tempVoiceNameTemplate: '🔊 {user}',
+    tempVoiceUserLimit: 0,
+    afkAutoMoveEnabled: false,
+    afkChannelId: null,
+    afkTimeoutSeconds: 900,
+    sessionTrackingEnabled: true,
+    sessionRetentionDays: 90,
+    modLogChannelId: null,
 } as const;
 
 type SettingsRow = NonNullable<Awaited<ReturnType<typeof prisma.guildSettings.findUnique>>>;
@@ -127,6 +164,16 @@ function toView(guildId: string, row: SettingsRow | null): GuildSettingsView {
         musicAllowedRoleIds: row?.musicAllowedRoleIds ?? DEFAULTS.musicAllowedRoleIds,
         musicMaxDurationSeconds:
             row?.musicMaxDurationSeconds ?? DEFAULTS.musicMaxDurationSeconds,
+        tempVoiceHubChannelId: row?.tempVoiceHubChannelId ?? DEFAULTS.tempVoiceHubChannelId,
+        tempVoiceCategoryId: row?.tempVoiceCategoryId ?? DEFAULTS.tempVoiceCategoryId,
+        tempVoiceNameTemplate: row?.tempVoiceNameTemplate ?? DEFAULTS.tempVoiceNameTemplate,
+        tempVoiceUserLimit: row?.tempVoiceUserLimit ?? DEFAULTS.tempVoiceUserLimit,
+        afkAutoMoveEnabled: row?.afkAutoMoveEnabled ?? DEFAULTS.afkAutoMoveEnabled,
+        afkChannelId: row?.afkChannelId ?? DEFAULTS.afkChannelId,
+        afkTimeoutSeconds: row?.afkTimeoutSeconds ?? DEFAULTS.afkTimeoutSeconds,
+        sessionTrackingEnabled: row?.sessionTrackingEnabled ?? DEFAULTS.sessionTrackingEnabled,
+        sessionRetentionDays: row?.sessionRetentionDays ?? DEFAULTS.sessionRetentionDays,
+        modLogChannelId: row?.modLogChannelId ?? DEFAULTS.modLogChannelId,
     };
 }
 
@@ -219,11 +266,22 @@ export async function getGuildAiApiKey(guildId: string): Promise<string | null> 
 
 /** DEC-05 — รายการ guild ที่มีการตั้ง retention เอง ใช้ในงานลบข้อมูลเก่า */
 export async function listRetentionPolicies(): Promise<
-    { guildId: string; leaveEventRetentionDays: number; aiLogRetentionDays: number }[]
+    {
+        guildId: string;
+        leaveEventRetentionDays: number;
+        aiLogRetentionDays: number;
+        sessionRetentionDays: number;
+    }[]
 > {
     return prisma.guildSettings.findMany({
-        select: { guildId: true, leaveEventRetentionDays: true, aiLogRetentionDays: true },
+        select: {
+            guildId: true,
+            leaveEventRetentionDays: true,
+            aiLogRetentionDays: true,
+            sessionRetentionDays: true,
+        },
     });
 }
 
 export const DEFAULT_RETENTION_DAYS = DEFAULTS.leaveEventRetentionDays;
+export const DEFAULT_SESSION_RETENTION_DAYS = DEFAULTS.sessionRetentionDays;

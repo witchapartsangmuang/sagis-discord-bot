@@ -59,6 +59,8 @@ enum LeaveIgnoreReason {
   RULE_DISABLED
   /// กฎตั้งไม่ให้นับการย้ายห้อง
   MOVE_NOT_COUNTED
+  /// bot เป็นผู้ย้ายเอง เช่น auto move ไปห้อง AFK
+  SYSTEM_MOVE
 }
 
 enum WarningDelivery {
@@ -367,6 +369,38 @@ model GuildSettings {
   /// มีผลกับ server ที่ไม่ได้ตั้งค่าเองทันที ไม่ใช่ค้างค่าที่คัดลอกไว้ตอนสร้างแถว
   musicMaxDurationSeconds Int?
 
+  /// Phase 4C — ห้อง "hub" ที่พอเข้าแล้ว bot สร้างห้องชั่วคราวให้ทันที
+  ///
+  /// null = ปิดฟีเจอร์ ไม่มี flag แยกเพราะฟีเจอร์นี้ทำงานไม่ได้เลยถ้าไม่มีห้อง hub
+  /// การมี flag ที่เปิดได้ทั้งที่ยังไม่ได้เลือกห้อง มีแต่จะสร้างสถานะ "เปิดแต่ไม่ทำงาน"
+  tempVoiceHubChannelId  String?
+  /// category ที่ห้องชั่วคราวไปอยู่ — null = category เดียวกับห้อง hub
+  tempVoiceCategoryId    String?
+  /// `{user}` ถูกแทนด้วยชื่อผู้สร้าง
+  tempVoiceNameTemplate  String  @default("🔊 {user}")
+  /// จำนวนคนสูงสุดของห้องที่สร้างให้ — 0 = ไม่จำกัด (ค่าเดียวกับที่ Discord ใช้)
+  tempVoiceUserLimit     Int     @default(0)
+
+  /// Phase 4C — ย้ายคนที่ปิดหูตัวเองทิ้งไว้นานไปห้อง AFK
+  afkAutoMoveEnabled     Boolean @default(false)
+  /// null = ใช้ห้อง AFK ที่ตั้งไว้ใน server settings ของ Discord
+  afkChannelId           String?
+  afkTimeoutSeconds      Int     @default(900)
+
+  /// Phase 4C — บันทึกช่วงเวลาที่อยู่ในห้อง **ไม่บันทึกเสียงสนทนา**
+  sessionTrackingEnabled Boolean @default(true)
+  /// retention แยกจาก `leaveEventRetentionDays` เพราะรายงานย้อนหลังต้องการช่วงยาวกว่า
+  /// ข้อมูลที่ใช้บังคับกฎ ซึ่งมีอายุแค่พอให้ sliding window ทำงาน
+  sessionRetentionDays   Int     @default(90)
+
+  /// ช่องที่ประกาศการบังคับใช้กฎให้ทีมผู้ดูแลเห็นร่วมกัน
+  ///
+  /// ต่างจาก `notificationChannelId` ที่เป็นช่องแจ้ง "ระบบมีปัญหา" (bot ขาดสิทธิ์
+  /// หรือ unlock ล้มเหลว) ช่องนี้เป็นบันทึกการทำงานปกติ — ใครถูกระงับ ใครถูกปลด
+  /// แยกกันเพราะสองอย่างนี้มีผู้อ่านและความถี่ต่างกันมาก การยัดรวมกันทำให้
+  /// ข้อความเตือนที่ต้องรีบแก้จมหายไปในบันทึกประจำวัน
+  modLogChannelId        String?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
@@ -567,4 +601,51 @@ model AIFeedback {
 
   @@index([guildId, createdAt])
   @@index([requestId])
+}
+
+/// Phase 4C — ห้อง voice ชั่วคราวที่ bot สร้างให้ (join-to-create)
+///
+/// ## ทำไมต้องเก็บลง DB ทั้งที่ห้องอยู่บน Discord อยู่แล้ว
+///
+/// หลัง restart bot ไม่มีทางรู้ว่าห้องไหนเป็นห้องที่ตัวเองสร้างกับห้องไหนเป็นห้อง
+/// ที่ผู้ดูแลสร้างไว้เอง — ถ้าเดาจากชื่อหรือ category จะมีวันที่มันลบห้องของคนอื่นทิ้ง
+/// แถวนี้คือคำตอบเดียวที่เชื่อได้ว่า "ห้องนี้เป็นของเรา ลบได้เมื่อว่าง"
+model TempVoiceChannel {
+  id          String   @id @default(cuid())
+  guildId     String
+  /// unique เพราะหนึ่งห้องมีได้เจ้าของเดียว และใช้เป็นคีย์ค้นตอนคนออกจากห้อง
+  channelId   String   @unique
+  ownerUserId String
+  createdAt   DateTime @default(now())
+
+  @@index([guildId])
+}
+
+/// Phase 4C — ช่วงเวลาที่สมาชิกอยู่ในห้อง voice
+///
+/// **ไม่บันทึกเสียงสนทนาใด ๆ** เก็บแค่ ใคร ห้องไหน เข้าเมื่อไร ออกเมื่อไร
+/// ตามที่ requirements หัวข้อ 4C ข้อ 4 กำหนดไว้ตรง ๆ
+///
+/// ## ทำไมไม่คำนวณจาก VoiceActivityEvent ที่มีอยู่แล้ว
+///
+/// ตารางนั้นเก็บ "เหตุการณ์" ส่วนรายงานต้องการ "ช่วงเวลา" การจับคู่ JOIN กับ LEAVE
+/// ย้อนหลังด้วย SQL ต้องใช้ window function ที่พลาดได้ทุกครั้งที่แถวหาย เช่นตอน
+/// gateway หลุดแล้วเรากลับมาเห็นแค่ขาออก การเขียนช่วงเวลาตอนมันจบจึงตรงกว่า
+/// และ retention ของสองตารางก็ต่างกันโดยเจตนา
+model VoiceSession {
+  id              String    @id @default(cuid())
+  guildId         String
+  channelId       String
+  userId          String
+  joinedAt        DateTime  @default(now())
+  /// null = ยังอยู่ในห้อง — แถวถูกปิดตอนออกหรือตอน reconcile หลัง restart
+  leftAt          DateTime?
+  /// เก็บไว้แทนการคำนวณทุกครั้ง เพราะรายงานรวมยอดตามช่วงเวลาบ่อยกว่าที่เขียน
+  durationSeconds Int?
+
+  @@index([guildId, joinedAt])
+  @@index([guildId, userId, joinedAt])
+  /// ใช้ตอนหาแถวที่ยังเปิดอยู่ของคนหนึ่งเพื่อปิดมัน
+  @@index([guildId, userId, leftAt])
+  @@index([joinedAt])
 }

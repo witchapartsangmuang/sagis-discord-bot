@@ -69,15 +69,34 @@ export const musicLimits = () => ({
  * throw ถ้ายังไม่ได้ตั้งค่า เพื่อไม่ให้ที่เรียกต้องมานั่งเช็ค null ซ้ำกับ
  * `resolveMusicAvailability()` ที่ตรวจให้แล้ว
  */
-export function requireBinaries(): { ytdlp: string; ffmpeg: string } {
+export function requireBinaries(): { ytdlp: string; ffmpeg: string; jsRuntime: string } {
     const ytdlp = env.MUSIC_YTDLP_PATH;
     const ffmpeg = env.MUSIC_FFMPEG_PATH;
+    const jsRuntime = env.MUSIC_YTDLP_JS_RUNTIME;
 
-    if (!ytdlp || !ffmpeg) {
-        throw new Error('MUSIC_YTDLP_PATH หรือ MUSIC_FFMPEG_PATH ยังไม่ได้ตั้งค่า');
+    if (!ytdlp || !ffmpeg || !jsRuntime) {
+        throw new Error('MUSIC_YTDLP_PATH, MUSIC_FFMPEG_PATH หรือ MUSIC_YTDLP_JS_RUNTIME ยังไม่ได้ตั้งค่า');
     }
 
-    return { ytdlp, ffmpeg };
+    return { ytdlp, ffmpeg, jsRuntime };
+}
+
+/**
+ * แยกพาธออกจากค่า `RUNTIME[:PATH]` ของ `MUSIC_YTDLP_JS_RUNTIME`
+ *
+ * ตัดที่ `:` **ตัวแรก** เท่านั้น เพราะพาธบน Windows มี `:` ของ drive letter อยู่ในตัว
+ * (`deno:C:\...\deno.exe`) การ split ทั้งสตริงจะได้พาธที่ขาดหัว
+ *
+ * คืน `null` เมื่อไม่ได้ระบุพาธ (`deno` เปล่า ๆ) ซึ่งหมายถึงให้ yt-dlp ไปหาใน `PATH` เอง
+ * — รองรับไว้เพราะเป็นรูปแบบที่ yt-dlp ยอมรับ แต่ไม่ใช่รูปแบบที่เราแนะนำ
+ */
+export function jsRuntimeExecutable(spec: string): string | null {
+    const separator = spec.indexOf(':');
+    if (separator === -1) return null;
+
+    const path = spec.slice(separator + 1).trim();
+
+    return path.length > 0 ? path : null;
 }
 
 /**
@@ -110,5 +129,37 @@ export function verifyMusicBinaries(): string[] {
         }
     }
 
+    problems.push(...verifyJsRuntime());
+
     return problems;
+}
+
+/**
+ * ตรวจ JS runtime แยกจากลูปของอีกสองพาธ
+ *
+ * ค่าของมันเป็น `RUNTIME[:PATH]` ไม่ใช่พาธล้วน และรูปแบบที่ไม่ระบุพาธ (`deno` เปล่า ๆ)
+ * ก็ถูกต้องตามที่ yt-dlp รับ — ยัดเข้าลูปเดียวกันจะแยกไม่ออกระหว่าง "ไม่ได้ตั้งค่า"
+ * กับ "ตั้งค่าแบบให้ไปหาใน PATH เอง" แล้วรายงานผิดเป็นอย่างแรก
+ *
+ * ที่ต้องตรวจตอน boot เพราะความล้มเหลวของ runtime ไม่โผล่เป็น ENOENT ตอน spawn
+ * (เราไม่ได้เรียกมันเอง yt-dlp เรียกต่อ) แต่โผล่เป็น `HTTP 403` ตอนโหลดสื่อ ซึ่ง
+ * ผู้ใช้เห็นแค่ bot เข้าห้องแล้วเงียบ
+ */
+function verifyJsRuntime(): string[] {
+    const spec = env.MUSIC_YTDLP_JS_RUNTIME;
+
+    if (!spec) return ['MUSIC_YTDLP_JS_RUNTIME ยังไม่ได้ตั้งค่า'];
+
+    const path = jsRuntimeExecutable(spec);
+
+    // ไม่ระบุพาธ = ยอมให้ yt-dlp ไปหาใน PATH เอง จึงไม่มีอะไรให้ตรวจที่นี่
+    if (!path) return [];
+
+    try {
+        accessSync(path, constants.X_OK);
+
+        return [];
+    } catch {
+        return [`MUSIC_YTDLP_JS_RUNTIME ชี้ไปที่ไฟล์ที่เปิดใช้ไม่ได้: ${path}`];
+    }
 }

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /**
- * ไม่มี `dotenv` โดยเจตนา — backend รันด้วย Bun ซึ่งโหลด `.env.local` จาก cwd
+ * ไม่มี `dotenv` โดยเจตนา — backend รันด้วย Bun ซึ่งโหลด `.env` จาก cwd
  * ให้เองก่อน module แรกจะถูก evaluate (ครอบคลุม `bunx prisma` ด้วย)
  *
  * แปลว่าต้องรัน script จากโฟลเดอร์ `backend/` เสมอ ซึ่ง `bun run` ทำให้อยู่แล้ว
@@ -90,10 +90,14 @@ const envSchema = z.object({
     // ── Phase 3: Discord OAuth2 และ session
     DISCORD_CLIENT_ID: z.string().min(1).optional(),
     DISCORD_CLIENT_SECRET: z.string().min(1).optional(),
-    DISCORD_OAUTH_REDIRECT_URI: z
-        .string()
-        .min(1)
-        .default('http://localhost:3001/api/auth/discord/callback'),
+    /**
+     * ไม่มี `.default()` โดยเจตนา — ค่าเริ่มต้นถูกคำนวณจาก `PORT` ที่ `withDerivedUrls()`
+     *
+     * เขียน `http://localhost:3001/...` ตายตัวไว้ที่นี่ไม่ได้ เพราะ `3001` คือ default
+     * ของ `PORT` ตัวที่อยู่ห่างกันหลายสิบบรรทัด วันที่ใครตั้ง `PORT=8080` ตอน deploy
+     * ค่านี้จะยังชี้ 3001 เงียบ ๆ แล้ว OAuth callback พังโดยไม่มีอะไรบอกว่าเพราะอะไร
+     */
+    DISCORD_OAUTH_REDIRECT_URI: z.string().min(1).optional(),
     /** ใช้เซ็น session cookie — ต้องยาวพอและห้ามใช้ค่าเดียวกับ production */
     SESSION_SECRET: z.string().min(32).optional(),
     SESSION_TTL_SECONDS: z.coerce.number().int().positive().default(604_800),
@@ -202,6 +206,24 @@ const envSchema = z.object({
     /** §11 Privacy — retention ของ AI log ต้องแยกจาก voice event */
     AI_LOG_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(30),
 
+    /**
+     * สรุปประจำวันด้วย AI — ปิดไว้เป็นค่าเริ่มต้นเช่นเดียวกับสวิตช์ AI ตัวอื่น
+     *
+     * เปิดที่นี่ยังไม่พอ แต่ละ server ต้องเลือกช่อง mod-log ของตัวเองด้วย
+     * (`GuildSettings.modLogChannelId`) — ไม่มีช่อง = ไม่มีที่ให้โพสต์ = ไม่ทำงาน
+     * การผูกกับช่องที่ผู้ดูแลตั้งเองทำให้ไม่มีทางที่ข้อความสรุปจะไปโผล่ในห้อง
+     * ที่ไม่มีใครขอ เพียงเพราะเจ้าของระบบเปิดสวิตช์ใหญ่
+     */
+    AI_DAILY_SUMMARY_ENABLED: booleanFromEnv(false),
+    /**
+     * ชั่วโมงที่จะโพสต์ ตาม `GuildSettings.timezone` ของแต่ละ server
+     *
+     * ตัวจับเวลาเดินทุกชั่วโมงแล้วเทียบกับค่านี้ ไม่ได้ตั้งเวลาแบบ cron เพราะ
+     * แต่ละ server มี timezone ของตัวเอง — เวลา 9 โมงของ server ไทยกับ server
+     * อื่นไม่ใช่นาทีเดียวกัน การเทียบเป็นราย guild จึงต้องเกิดในรอบที่เดินอยู่แล้ว
+     */
+    AI_DAILY_SUMMARY_HOUR: z.coerce.number().int().min(0).max(23).default(9),
+
     // ── Phase 7: Music (เล่นเสียงจาก YouTube)
     //
     // แยกสวิตช์ออกจาก rule engine ทั้งหมดโดยเจตนา — NFR-01 กำหนดว่า bot ต้องอยู่ยาว
@@ -226,6 +248,23 @@ const envSchema = z.object({
     MUSIC_FFMPEG_PATH: z.string().min(1).optional(),
 
     /**
+     * JS runtime ที่ yt-dlp ใช้แก้โจทย์ JavaScript ของ YouTube — รูปแบบ `RUNTIME[:PATH]`
+     *
+     * ## ทำไมขาดตัวนี้แล้วเล่นไม่ได้เลย
+     *
+     * YouTube เซ็นลายเซ็นของ URL สื่อด้วยฟังก์ชัน JS ที่ต้องรันจริงเพื่อถอด (`n`/`nsig`
+     * challenge) ถ้า yt-dlp หา runtime ไม่ได้ มันยัง **อ่าน metadata ได้ตามปกติ** แต่
+     * URL ที่ได้จะไม่มีลายเซ็นที่ใช้ได้ ตอนโหลดจริงจึงตาย `HTTP 403 Forbidden` — อาการ
+     * คือ bot เข้าห้องแล้วเงียบ ไม่มี error ให้เห็นในฝั่งผู้ใช้ นี่คือเหตุผลที่ตัวนี้ต้อง
+     * เป็น blocker ระดับระบบเหมือนอีกสองพาธ ไม่ใช่ของ optional ที่ปล่อยว่างได้
+     *
+     * ค่าที่ใช้ได้ เช่น `deno:C:\...\deno.exe` — `deno` เป็น runtime เดียวที่ yt-dlp
+     * เปิดใช้เป็นค่าเริ่มต้น และมาพร้อม `winget install yt-dlp.yt-dlp` อยู่แล้ว
+     * ระบุพาธเต็มด้วยเหตุผลเดียวกับ `MUSIC_YTDLP_PATH` คือไม่พึ่ง `PATH`
+     */
+    MUSIC_YTDLP_JS_RUNTIME: z.string().min(1).optional(),
+
+    /**
      * เพดานความยาวต่อเพลง — กัน stream ที่ไม่มีวันจบ
      *
      * live stream และวิดีโอยาวหลายชั่วโมงทำให้ ffmpeg ค้างกินทรัพยากรของ process
@@ -241,14 +280,91 @@ const envSchema = z.object({
      * ผู้ร่วมห้องตลอดเวลา ซึ่งกวนสายตาผู้ใช้และดูเหมือนระบบค้าง
      */
     MUSIC_IDLE_DISCONNECT_SECONDS: z.coerce.number().int().min(10).max(3_600).default(120),
+
+    /**
+     * ── สะพานระหว่าง API กับ bot สำหรับหน้าจัดการคิว
+     *
+     * ## ทำไมต้องมีสะพาน ทั้งที่ทุกอย่างอยู่ใน codebase เดียวกัน
+     *
+     * `queue.ts` เก็บคิวไว้ใน memory และ `player.ts` ถือ `VoiceConnection` ไว้
+     * ทั้งสองอย่างมีอยู่จริงเฉพาะใน process ของ bot เท่านั้น ส่วน API เป็นคนละ
+     * process (`src/server.ts` กับ `src/bot.ts` ถูก spawn แยกกัน) การ import
+     * โมดูลเดียวกันจึงได้ Map คนละก้อนที่ว่างเปล่าเสมอ — หน้าเว็บที่อ่านจาก API
+     * ตรง ๆ จะเห็นคิวว่างตลอดไม่ว่า bot กำลังเล่นอะไรอยู่
+     *
+     * ## ทำไมเป็น HTTP ไม่ใช่ Redis
+     *
+     * `REDIS_URL` เป็นของไม่บังคับตาม DEC-06 ถ้าผูกหน้าจัดการคิวไว้กับ Redis
+     * ฟีเจอร์นี้จะใช้ไม่ได้เลยบนการติดตั้งแบบ instance เดียวซึ่งเป็นค่าเริ่มต้น
+     * ส่วน HTTP ใช้ Fastify ที่มีอยู่แล้วและไม่เพิ่ม dependency ใด ๆ
+     */
+
+    /** port ที่ bot เปิดรอรับคำสั่งจาก API — bind `127.0.0.1` เท่านั้น ไม่ออกสู่ network */
+    MUSIC_CONTROL_PORT: z.coerce.number().int().min(1).max(65535).default(3002),
+
+    /**
+     * ปลายทางที่ API ใช้ยิงหา bot
+     *
+     * แยกจาก `MUSIC_CONTROL_PORT` เพราะสองค่านี้เป็นของคนละฝั่ง — วันที่แยก bot
+     * ไปคนละเครื่องกับ API ค่านี้จะเปลี่ยนเป็น host จริง ส่วน port ที่ bot bind
+     * ยังเป็นค่าเดิม การรวมเป็นตัวเดียวจะทำให้แยกสองกรณีนั้นไม่ออก
+     *
+     * ไม่มี `.default()` เหมือนกัน — ค่าเริ่มต้นคำนวณจาก `MUSIC_CONTROL_PORT` ที่
+     * `withDerivedUrls()` เพื่อไม่ให้สองค่าที่ต้องตรงกันอยู่คนละที่แล้วเพี้ยนแยกกัน
+     */
+    MUSIC_CONTROL_URL: z.string().url().optional(),
+
+    /**
+     * ความลับที่ทั้งสองฝั่งต้องมีตรงกัน — ว่าง = ปิดหน้าจัดการคิวบน Dashboard
+     *
+     * ## ทำไมต้องมี ทั้งที่ bind แค่ 127.0.0.1
+     *
+     * `127.0.0.1` กัน network ภายนอกได้ แต่ไม่กัน process อื่นบนเครื่องเดียวกัน
+     * ซึ่งบนเครื่อง deploy ที่ใช้ร่วมกันหมายถึงผู้ใช้คนอื่นในเครื่องนั้นสั่งหยุด
+     * เพลงของทุก guild ได้โดยไม่ต้อง login ท้ายที่สุดนี่เป็นด่านที่ถูกกว่าการ
+     * มานั่งพิสูจน์ว่าเครื่องปลายทางไม่มีใครอื่นอยู่
+     *
+     * **ขาดค่านี้แล้ว `/play` ใน Discord ยังทำงานปกติ** — มันเป็นสวิตช์ของสะพาน
+     * ไม่ใช่ของฟีเจอร์เพลง จึงไม่อยู่ใน `systemMusicBlockers()`
+     */
+    MUSIC_CONTROL_TOKEN: z.string().min(16).optional(),
 });
 
-export type Env = z.infer<typeof envSchema>;
+type RawEnv = z.infer<typeof envSchema>;
+
+/** ตัวแปรที่ schema ปล่อยเป็น optional ไว้ แต่หลังคำนวณแล้วมีค่าแน่นอน */
+export type Env = Omit<RawEnv, 'DISCORD_OAUTH_REDIRECT_URI' | 'MUSIC_CONTROL_URL'> & {
+    DISCORD_OAUTH_REDIRECT_URI: string;
+    MUSIC_CONTROL_URL: string;
+};
+
+/**
+ * เติมค่าเริ่มต้นของ URL ที่ต้องอ้าง port ของตัวแปรอื่น
+ *
+ * ## ทำไมไม่ใช้ `.default()` ของ zod
+ *
+ * `.default()` ในนิยาม field เห็นได้แค่ค่าของตัวเอง อ้าง `PORT` หรือ
+ * `MUSIC_CONTROL_PORT` ที่อยู่ใน object เดียวกันไม่ได้ ทางเดียวคือเขียนเลข port
+ * ซ้ำลงไปในสตริง ซึ่งทำให้เกิดค่าเดียวกันอยู่สองที่ในไฟล์เดียว แล้วเพี้ยนแยกกัน
+ * ในวันที่มีคนแก้ที่เดียว — เป็นความล้มเหลวชนิดที่ไม่มี error ให้เห็น จะรู้ตอน
+ * OAuth callback ไม่กลับมาหรือ Dashboard ต่อ bot ไม่ติดตอน deploy แล้ว
+ *
+ * ตั้งค่า env ทั้งสองตัวเองได้ตามปกติ ฟังก์ชันนี้ทำงานเฉพาะเมื่อไม่ได้ตั้ง
+ */
+function withDerivedUrls(raw: RawEnv): Env {
+    return {
+        ...raw,
+        DISCORD_OAUTH_REDIRECT_URI:
+            raw.DISCORD_OAUTH_REDIRECT_URI ??
+            `http://localhost:${raw.PORT}/api/auth/discord/callback`,
+        MUSIC_CONTROL_URL: raw.MUSIC_CONTROL_URL ?? `http://127.0.0.1:${raw.MUSIC_CONTROL_PORT}`,
+    };
+}
 
 /**
  * ตัดตัวแปรที่มีอยู่แต่ค่าว่างออกก่อน parse
  *
- * `.env.local` ที่เขียนว่า `DEV_GUILD_ID=` ทำให้ Bun ใส่ค่าเป็น `''` ไม่ใช่ undefined
+ * `.env` ที่เขียนว่า `DEV_GUILD_ID=` ทำให้ Bun ใส่ค่าเป็น `''` ไม่ใช่ undefined
  * ซึ่ง `.optional()` ไม่ยอมรับ (มันอนุญาตแค่ undefined) และ `.default()` ก็ไม่ทำงาน
  * ผลคือไฟล์ env ที่เว้นค่าไว้ตามปกติจะทำให้ boot ล้มทั้งหมด
  *
@@ -275,7 +391,7 @@ function loadEnv(): Env {
         throw new Error(`Invalid environment variables:\n${details}`);
     }
 
-    return parsed.data;
+    return withDerivedUrls(parsed.data);
 }
 
 export const env = loadEnv();
@@ -347,12 +463,29 @@ export const isAiConfigured = (): boolean => systemAiBlockers().length === 0;
  * ในฟังก์ชันที่ถูกเรียกทุกครั้งที่มีคนสั่งเพลงไม่คุ้ม — ความมีจริงของไฟล์ถูกตรวจ
  * ตอน boot ที่ `verifyMusicBinaries()` ครั้งเดียว
  */
+/**
+ * เหตุผลที่ **หน้าจัดการคิวบน Dashboard** ใช้ไม่ได้ ณ ระดับระบบ
+ *
+ * แยกจาก `systemMusicBlockers()` โดยเจตนา — สองอย่างนี้ปิดคนละสิ่ง ถ้ารวมกัน
+ * การลืมตั้ง `MUSIC_CONTROL_TOKEN` จะทำให้ `/play` ใน Discord ตายไปด้วยทั้งที่
+ * ไม่เกี่ยวข้องกันเลย ผลรวมของทั้งสองชุดคือเงื่อนไขของหน้าเว็บ ส่วนคำสั่งใน
+ * Discord ใช้แค่ชุดแรก
+ */
+export function musicControlBlockers(): string[] {
+    if (!env.MUSIC_CONTROL_TOKEN) {
+        return ['ยังไม่ได้ตั้ง MUSIC_CONTROL_TOKEN — หน้าจัดการคิวสั่งงาน bot ไม่ได้'];
+    }
+
+    return [];
+}
+
 export function systemMusicBlockers(): string[] {
     const blockers: string[] = [];
 
     if (!env.MUSIC_ENABLED) blockers.push('MUSIC_ENABLED ยังเป็น false');
     if (!env.MUSIC_YTDLP_PATH) blockers.push('ยังไม่ได้ตั้ง MUSIC_YTDLP_PATH');
     if (!env.MUSIC_FFMPEG_PATH) blockers.push('ยังไม่ได้ตั้ง MUSIC_FFMPEG_PATH');
+    if (!env.MUSIC_YTDLP_JS_RUNTIME) blockers.push('ยังไม่ได้ตั้ง MUSIC_YTDLP_JS_RUNTIME');
 
     return blockers;
 }

@@ -1,6 +1,10 @@
 import { Events, MessageFlags } from 'discord.js';
 import type { Client } from 'discord.js';
 import { logger } from '../../shared/logger.js';
+import {
+    parseFeedbackCustomId,
+    recordFeedback,
+} from '../../ai/services/feedback-service.js';
 import { commandMap } from '../commands/index.js';
 
 const log = logger.child({ component: 'interaction' });
@@ -22,6 +26,50 @@ export function registerInteractionCreate(client: Client): void {
             void target.autocomplete({ client, interaction, guildId }).catch((error: unknown) => {
                 log.warn({ err: error, commandName: interaction.commandName }, 'autocomplete failed');
             });
+            return;
+        }
+
+        /**
+         * ปุ่ม feedback ของคำตอบ AI (FR-AI-13)
+         *
+         * ต้องมาก่อนด่าน `isChatInputCommand()` เพราะ interaction ของปุ่มเป็นคนละ
+         * ชนิด และเป็นชนิดเดียวที่ระบบนี้รับ — ปุ่มอื่นที่ไม่รู้จักถูกปล่อยผ่านไป
+         * เงียบ ๆ ด้วย `parseFeedbackCustomId()` ที่คืน null
+         */
+        if (interaction.isButton()) {
+            const parsed = parseFeedbackCustomId(interaction.customId);
+            const guildId = interaction.guildId;
+
+            if (!parsed || !guildId) return;
+
+            void (async () => {
+                const outcome = await recordFeedback({
+                    requestLogId: parsed.requestLogId,
+                    guildId,
+                    /**
+                     * คนที่กด ไม่ใช่ค่าจาก customId
+                     *
+                     * customId เดินทางผ่าน client จึงแก้ได้ ส่วน `interaction.user.id`
+                     * มาจาก Discord โดยตรง — ที่นี่เป็นจุดเดียวที่ตัดสินว่าใครให้ feedback
+                     */
+                    actorUserId: interaction.user.id,
+                    helpful: parsed.helpful,
+                });
+
+                const message =
+                    outcome === 'FAILED'
+                        ? 'บันทึกความเห็นไม่สำเร็จ ลองอีกครั้งภายหลัง'
+                        : outcome === 'NOT_FOUND'
+                            ? 'ไม่พบคำตอบที่ความเห็นนี้อ้างถึงแล้ว'
+                            : parsed.helpful
+                                ? 'ขอบคุณครับ บันทึกว่าคำตอบนี้มีประโยชน์แล้ว'
+                                : 'ขอบคุณครับ บันทึกว่าคำตอบนี้ไม่ถูกต้องแล้ว ผู้ดูแลจะเห็นในหน้า Prompt History';
+
+                await interaction.reply({ content: message, flags: MessageFlags.Ephemeral });
+            })().catch((error: unknown) => {
+                log.warn({ err: error, customId: interaction.customId }, 'feedback button failed');
+            });
+
             return;
         }
 

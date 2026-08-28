@@ -11,6 +11,7 @@ import { resolveEscalation } from './escalation.js';
 import { isDuplicateEvent } from './event-dedupe.js';
 import { checkExemption } from './exemption-service.js';
 import { detectModeratorAction } from './moderator-action.js';
+import { consumeSystemMove } from '../voice-ops/system-move.js';
 import { resolveRule, type ResolvedRule } from './rule-service.js';
 import { voiceEventKey, type VoiceEvent } from './voice-event.js';
 import { sendProgressiveWarning } from './warning-service.js';
@@ -129,7 +130,16 @@ function resolveIgnoreReason(
     wasMove: boolean,
     exempt: boolean,
     moderatorAction: { kind: 'MOVE' | 'DISCONNECT' } | null,
+    systemMove: boolean,
 ): IgnoreReason | undefined {
+    /**
+     * bot เป็นผู้ย้ายเอง — ตรวจก่อนทุกข้อ
+     *
+     * เป็นข้อเดียวที่เรา **รู้แน่นอน** ไม่ได้อนุมานจากหลักฐานภายนอกเหมือน
+     * `detectModeratorAction()` ที่อ่าน audit log และใช้ไม่ได้เมื่อ bot ไม่มีสิทธิ์
+     * การนับการย้ายที่ bot สั่งเองเป็นความผิดของสมาชิก คือการลงโทษคนที่ไม่ได้ทำอะไร
+     */
+    if (systemMove) return 'SYSTEM_MOVE';
     if (!rule.enabled) return 'RULE_DISABLED';
     if (wasMove && !rule.countChannelMoves) return 'MOVE_NOT_COUNTED';
     if (exempt) return 'EXEMPT_MEMBER';
@@ -144,6 +154,9 @@ async function onLeave(input: LeaveInput): Promise<void> {
     const scope = { guildId, channelId, userId, wasMove: input.wasMove };
     const eventType = input.wasMove ? 'MOVE' : 'LEAVE';
 
+    // อ่านครั้งเดียวแล้วหายไป จึงต้องอ่านก่อนเส้นทางไหนจะ return ออกไป
+    const systemMove = consumeSystemMove(guildId, userId);
+
     // AC-01 กำหนดว่าสมาชิกต้องไม่เข้าห้องได้แม้ชั่วขณะ ทุก round-trip ไป DB
     // จึงหน่วงเวลาถึงจุดที่ตั้ง Connect = Deny — query ที่ไม่ขึ้นต่อกันต้องยิงขนานกัน
     const [rule, exemption, moderatorAction] = await Promise.all([
@@ -157,6 +170,7 @@ async function onLeave(input: LeaveInput): Promise<void> {
         input.wasMove,
         exemption.exempt,
         moderatorAction,
+        systemMove,
     );
 
     // บันทึกก่อนตัดสินใจเสมอ — ประวัติต้องครบแม้เหตุการณ์นี้จะไม่ถูกนำไปนับ

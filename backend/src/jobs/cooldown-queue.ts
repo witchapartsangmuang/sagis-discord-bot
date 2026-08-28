@@ -4,6 +4,7 @@ import type { Client } from 'discord.js';
 import { env } from '../shared/env.js';
 import { logger } from '../shared/logger.js';
 import type { JobRunnerHandle } from './cooldown-scheduler.js';
+import { runDailySummaries } from '../ai/services/summary-service.js';
 import { runRetention } from './retention-job.js';
 import { sweepDueCooldowns } from './sweep.js';
 
@@ -12,8 +13,11 @@ const log = logger.child({ component: 'cooldown-queue' });
 const QUEUE_NAME = 'voice-guard';
 const JOB_SWEEP = 'cooldown-sweep';
 const JOB_RETENTION = 'retention';
+const JOB_SUMMARY = 'daily-summary';
 
 const RETENTION_INTERVAL_MS = 6 * 60 * 60 * 1000;
+/** เดินทุกชั่วโมงเพราะแต่ละ guild มี timezone ของตัวเอง — ตัวงานเป็นคนเทียบเวลาเอง */
+const SUMMARY_INTERVAL_MS = 60 * 60 * 1000;
 
 /**
  * DEC-06 — Persistent Background Job ด้วย BullMQ
@@ -40,6 +44,7 @@ export function startQueueRunner(client: Client, redisUrl: string): JobRunnerHan
         async (job) => {
             if (job.name === JOB_SWEEP) return sweepDueCooldowns(client);
             if (job.name === JOB_RETENTION) return runRetention();
+            if (job.name === JOB_SUMMARY) return runDailySummaries(client);
             log.warn({ jobName: job.name }, 'unknown job name');
             return null;
         },
@@ -66,6 +71,12 @@ export function startQueueRunner(client: Client, redisUrl: string): JobRunnerHan
             JOB_RETENTION,
             {},
             { repeat: { every: RETENTION_INTERVAL_MS }, removeOnComplete: true, removeOnFail: 10 },
+        );
+
+        await queue.add(
+            JOB_SUMMARY,
+            {},
+            { repeat: { every: SUMMARY_INTERVAL_MS }, removeOnComplete: true, removeOnFail: 10 },
         );
 
         // กวาดทันทีหนึ่งรอบเพื่อเก็บงานที่ค้างจากก่อน restart ไม่ต้องรอครบรอบแรก

@@ -6,6 +6,7 @@ import { logger } from '../../shared/logger.js';
 import { AuditAction, recordAudit } from '../audit/audit-service.js';
 import { AlertKind, raiseAlert } from '../monitoring/alert-service.js';
 import { notifyLocked, notifyUnlocked } from '../notifications/member-notifier.js';
+import { postModLog } from '../notifications/mod-log.js';
 import { resolveVoiceChannel } from './channel-resolver.js';
 import { checkBotCapability, denyConnect, readConnectState, restoreConnect } from './permission-service.js';
 
@@ -16,6 +17,29 @@ const activeKeyOf = (guildId: string, channelId: string, userId: string): string
     `${guildId}:${channelId}:${userId}`;
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * ข้อความของสิ่งที่ถูก throw — ใช้ลงคอลัมน์ `failureReason`
+ *
+ * ## ทำไมไม่ใช้ `String(error)` ตรง ๆ
+ *
+ * `throw` ใน JavaScript โยนอะไรก็ได้ ไม่จำเป็นต้องเป็น `Error` — Discord REST และ
+ * `fetch` โยน object เปล่าออกมาได้จริง ซึ่ง `String()` แปลงเป็น `[object Object]`
+ * แล้วเก็บลง DB ทำให้ `failureReason` ที่มีไว้อธิบายว่าล้มเพราะอะไร ไม่เหลือข้อมูล
+ * อะไรเลย ต้องไปเปิด log ประกอบทุกครั้ง — ซึ่งเป็นสิ่งที่คอลัมน์นี้มีไว้เพื่อเลี่ยง
+ *
+ * `JSON.stringify` เก็บเนื้อในของ object ไว้ได้ และหุ้ม try ไว้เพราะ object ที่มี
+ * วงแหวนอ้างอิงตัวเองจะทำให้มันโยน error ซ้อนออกมาอีกชั้น
+ */
+function describeError(error: unknown): string {
+    if (error instanceof Error) return error.message;
+
+    try {
+        return JSON.stringify(error) ?? 'unknown error';
+    } catch {
+        return 'unknown error';
+    }
+}
 
 /** exponential backoff: base * 2^(attempt-1) */
 const backoffMs = (attempt: number): number =>
@@ -168,7 +192,7 @@ export async function lockMember(input: LockInput): Promise<LockResult> {
     }
 
     if (lastError !== null) {
-        const message = lastError instanceof Error ? lastError.message : String(lastError);
+        const message = describeError(lastError);
 
         await prisma.voiceCooldown.update({
             where: { id: cooldownId },
@@ -227,6 +251,17 @@ export async function lockMember(input: LockInput): Promise<LockResult> {
         cooldownSeconds: input.cooldownSeconds,
         escalationLevel: input.escalationLevel,
         atCeiling: input.atCeiling,
+    });
+
+    // ทีมผู้ดูแลต้องเห็นด้วย ไม่ใช่แค่เจ้าตัวที่ได้ DM
+    postModLog({
+        kind: 'LOCKED',
+        guildId,
+        channelId,
+        userId,
+        expiresAt,
+        leaveCount: input.leaveCount,
+        escalationLevel: input.escalationLevel,
     });
 
     return { status: 'LOCKED', cooldownId, expiresAt };
@@ -332,6 +367,16 @@ export async function releaseCooldown(input: ReleaseInput): Promise<ReleaseResul
         reason: input.reason ?? null,
     });
 
+    postModLog({
+        kind: 'RELEASED',
+        guildId,
+        channelId,
+        userId,
+        mode: input.mode,
+        actorUserId: input.actorUserId ?? null,
+        reason: input.reason ?? null,
+    });
+
     return 'RELEASED';
 }
 
@@ -348,7 +393,7 @@ async function handleReleaseFailure(
         client: Client;
     },
 ): Promise<'RETRY_SCHEDULED' | 'EXHAUSTED'> {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = describeError(error);
     const attempts = previousAttempts + 1;
     const exhausted = attempts >= env.UNLOCK_MAX_ATTEMPTS;
 

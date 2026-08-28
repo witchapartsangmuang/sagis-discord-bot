@@ -111,14 +111,45 @@ export type AuditEntry = {
     createdAt: string;
 };
 
+/** ยอดของ 24 ชม. คู่กับยอดของ 24 ชม. ก่อนหน้าไว้เทียบ */
+export type StatDelta = { value: number; previous: number };
+
+export type RuleSummary = {
+    windowSeconds: number;
+    allowedLeaveCount: number;
+    cooldownSeconds: number;
+    enabled: boolean;
+};
+
+/** GET /api/guilds/:id/stats — จัดกลุ่มตามการใช้งานของหน้า Overview ไม่ใช่ตามตารางต้นทาง */
 export type GuildStats = {
-    activeCooldowns: number;
-    locks24h: number;
+    /** ของที่ค้างรอคนตัดสินใจ ทุกตัวมีหน้าปลายทางให้กดไปทำต่อ */
+    queue: {
+        unresolvedAlerts: number;
+        pendingAppeals: number;
+        /** ปลดล็อกไม่สำเร็จจนครบ retry — ไม่หายเองตามเวลา */
+        failedCooldowns: number;
+    };
+    /** สถานะ ณ วินาทีนี้ ไม่ใช่ยอดสะสม */
+    live: {
+        activeCooldowns: number;
+        membersInVoice: number;
+        channelsInUse: number;
+        tempRooms: number;
+    };
+    last24h: {
+        locks: StatDelta;
+        warnings: StatDelta;
+        countedLeaves: StatDelta;
+        ignoredLeaves: StatDelta & { byReason: { reason: string; count: number }[] };
+    };
     locks7d: number;
-    leaves24h: number;
-    ignoredLeaves24h: number;
-    unresolvedAlerts: number;
-    topChannels: { channelId: string; locks: number }[];
+    topChannels: {
+        channelId: string;
+        channelName: string | null;
+        locks: number;
+        rule: RuleSummary;
+    }[];
 };
 
 export type SystemAlert = {
@@ -165,7 +196,145 @@ export type GuildSettings = {
     aiApiKeySetBy: string | null;
     /** ผู้ให้บริการที่เดาได้จากรูปแบบ key */
     aiApiKeyProvider: string | null;
+    /** flag ระดับ server ของฟีเจอร์เพลง แยกจาก MUSIC_ENABLED ของระบบ */
+    musicEnabled: boolean;
+    /** ว่าง = ทุกคนที่อยู่ในห้อง voice นั้นสั่งเพลงได้ */
+    musicAllowedRoleIds: string[];
+    /** null = ใช้เพดานความยาวของระบบ */
+    musicMaxDurationSeconds: number | null;
+
+    /* ── Phase 4C — Voice Operations */
+
+    /** null = ปิด join-to-create */
+    tempVoiceHubChannelId: string | null;
+    /** null = สร้างห้องใน category เดียวกับห้อง hub */
+    tempVoiceCategoryId: string | null;
+    /** `{user}` ถูกแทนด้วยชื่อผู้สร้าง */
+    tempVoiceNameTemplate: string;
+    /** 0 = ไม่จำกัดจำนวนคน */
+    tempVoiceUserLimit: number;
+    afkAutoMoveEnabled: boolean;
+    /** null = ใช้ห้อง AFK ที่ตั้งไว้ใน server settings ของ Discord */
+    afkChannelId: string | null;
+    afkTimeoutSeconds: number;
+    /** บันทึกช่วงเวลาที่อยู่ในห้อง ไม่บันทึกเสียงสนทนา */
+    sessionTrackingEnabled: boolean;
+    sessionRetentionDays: number;
+    /** null = ไม่ประกาศการบังคับใช้กฎลงห้องไหน */
+    modLogChannelId: string | null;
 };
+
+/** GET /api/guilds/:id/voice-channels — ข้อมูลเบา ๆ สำหรับ dropdown เท่านั้น */
+export type VoiceChannelOptions = {
+    channels: TextChannelRow[];
+    categories: TextChannelRow[];
+};
+
+/* ── Phase 4C — รายงานการใช้ห้อง voice */
+
+export type ReportDayBucket = { day: string; sessions: number; seconds: number };
+
+export type ReportUserBucket = {
+    userId: string;
+    sessions: number;
+    seconds: number;
+    /** null = แปลงชื่อไม่ได้ (ออกจาก server ไปแล้ว) */
+    user: UserDisplay | null;
+};
+
+export type ReportChannelBucket = {
+    channelId: string;
+    sessions: number;
+    seconds: number;
+    channelName: string | null;
+};
+
+/** `weekday` 1 = จันทร์ ถึง 7 = อาทิตย์ — `hour` 0-23 ตาม timezone ของ server */
+export type ReportHourBucket = {
+    weekday: number;
+    hour: number;
+    sessions: number;
+    seconds: number;
+};
+
+export type ReportPeriodTotals = {
+    sessions: number;
+    uniqueUsers: number;
+    totalSeconds: number;
+    averageSeconds: number;
+};
+
+/** GET /api/guilds/:id/reports/voice */
+export type VoiceReport = {
+    range: {
+        from: string;
+        to: string;
+        timezone: string;
+        /** ช่วงที่เลือกยาวเกินนี้ = กราฟจะโหว่เพราะข้อมูลถูกลบ ไม่ใช่เพราะไม่มีคนใช้ */
+        sessionRetentionDays: number;
+    };
+    totals: ReportPeriodTotals & {
+        /** คนที่ยังอยู่ในห้องตอนนี้ — ไม่ถูกรวมในยอดข้างบนเพราะยังไม่รู้ว่านานเท่าไร */
+        openSessions: number;
+    };
+    /** ช่วงก่อนหน้าที่ยาวเท่ากัน */
+    previous: ReportPeriodTotals;
+    byDay: ReportDayBucket[];
+    byHour: ReportHourBucket[];
+    topUsers: ReportUserBucket[];
+    topChannels: ReportChannelBucket[];
+};
+
+/* ── รายงานผลของการบังคับใช้กฎ */
+
+export type EnforcementChannelRow = {
+    channelId: string;
+    channelName: string | null;
+    rule: RuleSummary | null;
+    warnings: number;
+    suspensions: number;
+    appeals: number;
+    appealsApproved: number;
+};
+
+export type EnforcementOffender = {
+    userId: string;
+    user: UserDisplay | null;
+    suspensions: number;
+    maxEscalationLevel: number;
+    lastLockedAt: string;
+};
+
+/** GET /api/guilds/:id/reports/enforcement */
+export type EnforcementReport = {
+    range: {
+        from: string;
+        to: string;
+        timezone: string;
+        /** ช่วงที่เลือกยาวเกินนี้ = กรวยต่ำกว่าความจริง เพราะ event ถูกลบไปแล้ว */
+        eventRetentionDays: number;
+    };
+    funnel: {
+        countedLeaves: number;
+        warnings: number;
+        suspensions: number;
+        appeals: number;
+        appealsApproved: number;
+        appealsPending: number;
+    };
+    warningDelivery: { delivery: string; count: number }[];
+    ignoredLeaves: { total: number; byReason: { reason: string; count: number }[] };
+    byChannel: EnforcementChannelRow[];
+    repeatOffenders: EnforcementOffender[];
+    reliability: {
+        resolved: number;
+        failedReleases: number;
+        retryAttempts: number;
+        cooldownsNeedingRetry: number;
+        medianReleaseDelaySeconds: number | null;
+    };
+};
+
 
 export type UsageWindow = {
     requests: number;
@@ -373,4 +542,113 @@ export type AiPromptsResponse = {
     storingPrompts: boolean;
     retentionDays: number;
     entries: AiPromptEntry[];
+};
+
+/* ── Phase 7 — Music */
+
+export type MusicTrack = {
+    /** id ของแถวในคิว ไม่ใช่ id ของคลิป — ใช้อ้างตอนสั่งลบหรือเลื่อนลำดับ */
+    id: string;
+    webpageUrl: string;
+    title: string;
+    durationSeconds: number;
+    uploader: string | null;
+    requestedByUserId: string;
+    /** true = ถูกเติมจาก Dashboard ไม่ใช่จาก /play ในห้อง */
+    fromDashboard: boolean;
+    queuedAt: string;
+    /** null = backend แปลงชื่อไม่ได้ */
+    requestedBy: UserDisplay | null;
+};
+
+export type MusicPlayerStatus =
+    | "PLAYING"
+    | "PAUSED"
+    | "BUFFERING"
+    | "IDLE"
+    | "DISCONNECTED";
+
+export type MusicLoopMode = "OFF" | "TRACK" | "QUEUE";
+
+export type MusicPlayer = {
+    /** false = bot ไม่ได้อยู่ในห้อง voice ของ server นี้ */
+    connected: boolean;
+    channelId: string | null;
+    channelName: string | null;
+    status: MusicPlayerStatus;
+    current: MusicTrack | null;
+    /** ms ที่ส่งเสียงออกไปแล้วของเพลงปัจจุบัน */
+    playbackDurationMs: number;
+    loopMode: MusicLoopMode;
+    /** 100 = ความดังต้นฉบับ */
+    volumePercent: number;
+    queue: MusicTrack[];
+};
+
+/**
+ * GET /api/guilds/:id/music/state
+ *
+ * `botReachable: false` ไม่ใช่ error — คิวอยู่ใน memory ของ process bot ซึ่ง
+ * ปิดอยู่ได้เป็นปกติ (รัน API อย่างเดียว หรือ bot กำลัง restart) หน้าเว็บต้อง
+ * เรนเดอร์ได้ในสถานะนั้นและบอกให้ถูกว่าติดที่ไหน field ที่เหลือจึงเป็น null ได้
+ */
+export type MusicState = {
+    botReachable: boolean;
+    unreachableReason: string | null;
+    availability: {
+        available: boolean;
+        blockers: string[];
+        /** true = ติดที่ระดับระบบ ผู้ดูแล server แก้เองไม่ได้ */
+        systemLevel: boolean;
+    } | null;
+    /** ปัญหาของ yt-dlp/ffmpeg ที่ bot ตรวจตอน boot — ว่าง = ไม่มีปัญหา */
+    binaryProblems?: string[];
+    limits: {
+        maxQueueSize: number;
+        idleDisconnectSeconds: number;
+        /** เพดานที่ใช้จริงกับ server นี้ = ค่าของ guild บีบด้วยค่าของระบบ */
+        maxDurationSeconds: number;
+    } | null;
+    player: MusicPlayer | null;
+};
+
+/* ── หน้า Commands — รายการ slash command ที่ bot ลงทะเบียนกับ Discord จริง */
+
+export type CommandCategory = "MEMBER" | "MODERATOR" | "AI" | "MUSIC" | "SYSTEM";
+
+export type CommandAccess = "EVERYONE" | "MODERATOR" | "AI_ROLE" | "MUSIC_ROLE";
+
+export type CommandOptionDoc = {
+    name: string;
+    description: string;
+    required: boolean;
+    /** ชนิดที่อ่านออก เช่น text, member, channel — backend แปลงจากเลขของ Discord ให้แล้ว */
+    type: string;
+    /** true = Discord ขึ้นรายการให้เลือก ไม่ต้องพิมพ์เอง */
+    autocomplete: boolean;
+    /** ชื่อตัวเลือกที่ผู้ใช้เห็น (ไม่ใช่ค่าที่ส่งไป) — ว่าง = พิมพ์ได้อิสระ */
+    choices: string[];
+    min: number | null;
+    max: number | null;
+};
+
+export type CommandDoc = {
+    name: string;
+    description: string;
+    category: CommandCategory;
+    access: CommandAccess;
+    /** ผู้ดูแลข้ามด่านนี้ได้ */
+    requiresSameVoiceChannel: boolean;
+    usage: string[];
+    notes: string | null;
+    hasAutocomplete: boolean;
+    /** Discord ซ่อนจากสมาชิกทั่วไปให้เป็นค่าเริ่มต้น — เป็นการซ่อนปุ่ม ไม่ใช่ด่านสิทธิ์ */
+    hiddenFromMembersByDefault: boolean;
+    options: CommandOptionDoc[];
+};
+
+export type CommandsResponse = {
+    /** guild = ลงด้วย DEV_GUILD_ID จึงเห็นเฉพาะ server นั้น */
+    registrationScope: "guild" | "global";
+    commands: CommandDoc[];
 };

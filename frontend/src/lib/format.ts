@@ -1,3 +1,15 @@
+/**
+ * เปอร์เซ็นต์ที่เปลี่ยนไปจากช่วงก่อนหน้า — null = เทียบไม่ได้
+ *
+ * ช่วงก่อนหน้าเป็นศูนย์แล้วหารไม่ได้ ซึ่งไม่ใช่ "เพิ่มขึ้นอนันต์" แต่คือ "ไม่มีฐาน
+ * ให้เทียบ" ฝั่งเรียกจึงต้องเขียนข้อความเองแทนที่จะได้ตัวเลขหลอก ๆ ไปแสดง
+ */
+export function percentChange(value: number, previous: number): number | null {
+    if (previous === 0) return null;
+
+    return Math.round(((value - previous) / previous) * 100);
+}
+
 export function formatDuration(seconds: number): string {
     if (seconds <= 0) return "0s";
 
@@ -60,6 +72,25 @@ export function countdownFrom(expiresAtIso: string, now: number): {
         hours > 0 ? `${hours}:${pad(minutes)}:${pad(rest)}` : `${pad(minutes)}:${pad(rest)}`;
 
     return { seconds, label, expired: seconds === 0 };
+}
+
+/**
+ * ความยาวแบบนาฬิกา `m:ss` / `h:mm:ss`
+ *
+ * ต่างจาก `formatDuration()` ที่อ่านว่า "3m 20s" — อันนั้นเหมาะกับค่าที่เป็น
+ * "ระยะเวลาของกฎ" ซึ่งอ่านเป็นคำแล้วเข้าใจง่ายกว่า ส่วนความยาวเพลงทุกที่ในโลก
+ * เขียนเป็นนาฬิกา การใช้รูปแบบเดียวกันทั้งสองอย่างจะทำให้อันหนึ่งอ่านผิดที่เสมอ
+ */
+export function formatClock(seconds: number): string {
+    const safe = Math.max(0, Math.floor(seconds));
+
+    const hours = Math.floor(safe / 3600);
+    const minutes = Math.floor((safe % 3600) / 60);
+    const rest = safe % 60;
+
+    const pad = (value: number) => String(value).padStart(2, "0");
+
+    return hours > 0 ? `${hours}:${pad(minutes)}:${pad(rest)}` : `${minutes}:${pad(rest)}`;
 }
 
 export const DAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];

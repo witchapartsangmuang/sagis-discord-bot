@@ -191,8 +191,26 @@ export function deleteChannelOverwrite(
     });
 }
 
-export function sendChannelMessage(channelId: string, content: string): Promise<unknown> {
-    return botRequest(`/channels/${channelId}/messages`, { method: 'POST', body: { content } });
+/**
+ * ส่งข้อความเข้า text channel
+ *
+ * `suppressMentions` มีเพราะบางข้อความตั้งใจให้ปิงจริง (แจ้งสมาชิกที่ปิด DM)
+ * ส่วนบันทึกของผู้ดูแลไม่ควรปิงใครเลย — ผู้เรียกเป็นคนตัดสินทีละข้อความ
+ * ไม่ใช่ตั้งเป็นนโยบายเดียวตายตัวที่นี่
+ */
+export function sendChannelMessage(
+    channelId: string,
+    content: string,
+    options: { suppressMentions?: boolean } = {},
+): Promise<unknown> {
+    return botRequest(`/channels/${channelId}/messages`, {
+        method: 'POST',
+        body: {
+            content,
+            // `allowed_mentions` เป็น snake_case เพราะเป็นรูปแบบของ Discord API เอง
+            ...(options.suppressMentions ? { allowed_mentions: { parse: [] } } : {}),
+        },
+    });
 }
 
 /**

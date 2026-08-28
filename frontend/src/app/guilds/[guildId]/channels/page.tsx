@@ -112,8 +112,8 @@ function RuleEditor({
       {error && <ErrorBox message={error} />}
 
       <div className="flex items-center gap-3">
-        <Button onClick={save} disabled={saving}>
-          {saving ? "Saving…" : "Save rule"}
+        <Button onClick={save} loading={saving}>
+          Save rule
         </Button>
         <span className="text-xs text-muted">
           Once saved, the bot uses the new values from the next event on
@@ -250,7 +250,8 @@ export default function ChannelsPage() {
               </span>
 
               <Button
-                variant="secondary"
+                size="sm"
+                variant="ghost"
                 onClick={() =>
                   setOpenChannelId(openChannelId === channel.channelId ? null : channel.channelId)
                 }
@@ -259,7 +260,8 @@ export default function ChannelsPage() {
               </Button>
 
               <Button
-                variant="secondary"
+                size="sm"
+                variant="ghost"
                 onClick={() =>
                   setHistoryChannelId(
                     historyChannelId === channel.channelId ? null : channel.channelId,

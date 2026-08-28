@@ -228,8 +228,8 @@ function ScheduleForm({
       )}
 
       <div className="mt-4 flex items-center gap-3">
-        <Button onClick={submit} disabled={busy || invalid}>
-          {busy ? "Adding…" : "Add schedule"}
+        <Button onClick={submit} disabled={invalid} loading={busy}>
+          Add schedule
         </Button>
         {!hasOverride && (
           <span className="text-xs text-faint">Set at least one value to override.</span>
@@ -311,7 +311,7 @@ export default function SchedulesPage() {
                 {schedule.note && <span className="text-faint">{schedule.note}</span>}
 
                 <span className="ml-auto">
-                  <Button variant="danger" onClick={() => remove(schedule.id)}>
+                  <Button size="sm" variant="danger-ghost" onClick={() => remove(schedule.id)}>
                     Remove
                   </Button>
                 </span>

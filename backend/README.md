@@ -14,7 +14,7 @@ Bun + TypeScript backend สำหรับ SAGIS-DISCORD-BOT ประกอบ
 
 ```bash
 bun i                                                # postinstall รัน prisma generate ให้อัตโนมัติ
-cp .env.example .env.local     # แล้วเติม DATABASE_URL, DIRECT_URL, DISCORD_BOT_TOKEN
+cp .env.example .env           # แล้วเติม DATABASE_URL, DIRECT_URL, DISCORD_BOT_TOKEN
 bunx prisma migrate deploy     # สร้างตารางบน PostgreSQL (DB เปล่า)
 
 bun run dev                    # API (http://localhost:3001) + Bot พร้อมกัน
@@ -59,7 +59,7 @@ backend รันบน **Bun** ทั้ง dev และ production ไม่�
 เป็น `bun.exe` Bun จะตีความ `--import` เป็น preload แล้วล้มด้วย
 `error: preload not found "file:///…"` ทั้งที่ไฟล์อยู่ครบ
 
-env มาจาก `.env.local` ที่ Bun โหลดจาก cwd ให้เองก่อน module แรกถูก evaluate
+env มาจาก `.env` ที่ Bun โหลดจาก cwd ให้เองก่อน module แรกถูก evaluate
 ครอบคลุม `bunx prisma` ด้วย จึงไม่ต้องใช้ `dotenv` และไม่ต้องมี `.env` แยกให้ Prisma
 แต่แปลว่า**ต้องรัน script จากโฟลเดอร์ `backend/` เสมอ** ซึ่ง `bun run` ทำให้อยู่แล้ว
 
@@ -170,7 +170,7 @@ endpoint ที่เรียก OpenAI จริง (Phase 5), Analytics (Phas
 
 ## ทดสอบตาม Acceptance Criteria
 
-ตั้งค่าใน `.env.local` ให้ทดสอบเร็วขึ้นก่อน แล้วรีสตาร์ต bot:
+ตั้งค่าใน `.env` ให้ทดสอบเร็วขึ้นก่อน แล้วรีสตาร์ต bot:
 
 ```bash
 VOICE_GUARD_DEFAULT_WINDOW_SECONDS=120

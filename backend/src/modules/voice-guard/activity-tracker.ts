@@ -13,6 +13,8 @@ export type IgnoreReason =
     /** legacy — แถวเก่าจากตอนที่ยังมี grace period ระบบไม่เขียนค่านี้อีกแล้ว */
     | 'GRACE_PERIOD_REJOIN'
     | 'MODERATOR_MOVE'
+    /** bot เป็นผู้ย้ายเอง เช่น auto move ไปห้อง AFK */
+    | 'SYSTEM_MOVE'
     | 'MODERATOR_DISCONNECT'
     | 'EXEMPT_MEMBER'
     | 'RULE_DISABLED'

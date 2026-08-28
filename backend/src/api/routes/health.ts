@@ -3,7 +3,8 @@ import { prisma } from '../../database/prisma.js';
 import { isOAuthConfigured } from '../../shared/env.js';
 
 export const healthRoutes: FastifyPluginAsync = async (app) => {
-    app.get('/health', async () => ({ status: 'ok', uptime: process.uptime() }));
+    // ไม่ต้อง async — Fastify รับค่าที่ return ตรง ๆ ได้ และที่นี่ไม่มีอะไรต้องรอ
+    app.get('/health', () => ({ status: 'ok', uptime: process.uptime() }));
 
     /**
      * Readiness — ตรวจว่าต่อ DB ได้จริง ไม่ใช่แค่ process ยังอยู่

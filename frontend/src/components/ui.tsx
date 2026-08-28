@@ -2,6 +2,28 @@
 
 import type { ReactNode } from "react";
 
+/*
+    ## สเกลของ control ทั้งแดชบอร์ด
+
+    ทุก control ในไฟล์นี้ล็อกความสูงด้วย `h-*` ไม่ใช่ `py-*` เพราะ padding แนวตั้ง
+    ทำให้ความสูงเปลี่ยนตามฟอนต์และเส้นขอบ ปุ่มที่มีขอบจะสูงกว่าปุ่มที่ไม่มีอยู่ 2px
+    ทันที (ซึ่งเป็นอาการเดิมของหน้านี้ — primary 32px แต่ secondary 34px)
+
+    sm 28px · md 32px · lg 40px — ตรงกับสเกลของ Primer และ Radix Themes
+    ช่องกรอกใช้ความสูงเดียวกับปุ่ม แต่ padding แนวนอนน้อยกว่า 2px เพราะข้อความ
+    ในปุ่มอยู่กึ่งกลางส่วนในช่องกรอกชิดซ้าย ให้เท่ากันเป๊ะแล้วช่องกรอกจะดูอ้วนกว่า
+*/
+
+/*
+    โฟกัสใช้ `outline` ไม่ใช่ `ring` + `ring-offset`
+
+    ring-offset ต้องระบายสีช่องว่างด้วยสีพื้นที่กำหนดไว้ล่วงหน้า ซึ่งเดาไม่ได้ว่า
+    ปุ่มจะไปวางบน canvas หรือบน surface ของการ์ด ส่วน outline-offset ปล่อยให้
+    ช่องว่างโปร่งจริง จึงถูกต้องบนพื้นทุกแบบโดยไม่ต้องส่ง prop บอก
+*/
+const FOCUS =
+    "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-strong";
+
 export function Card({
     title,
     description,
@@ -31,31 +53,127 @@ export function Card({
     );
 }
 
+type ButtonSize = "sm" | "md" | "lg";
+type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "danger-ghost";
+
+/**
+ * คลาสของปุ่ม แยกออกมาจาก `<Button>` เพื่อให้ `<Link>` ใช้ชุดเดียวกันได้
+ *
+ * `<Button>` เรนเดอร์ `<button>` ซึ่งพาไปหน้าอื่นเองไม่ได้ ส่วนการห่อ `<Link>`
+ * ด้วย `<Button>` ก็ได้ปุ่มซ้อนลิงก์ที่ screen reader อ่านเป็นสองอย่าง — ลิงก์ที่
+ * หน้าตาเหมือนปุ่มจึงต้องหยิบคลาสไปใช้ตรง ๆ ไม่ใช่ประกอบขึ้นใหม่ทีละหน้า
+ */
+export function buttonClass({
+    size = "md",
+    variant = "primary",
+    icon = false,
+}: {
+    size?: ButtonSize;
+    variant?: ButtonVariant;
+    icon?: boolean;
+} = {}): string {
+    const sizes: Record<ButtonSize, string> = icon
+        ? { sm: "size-7", md: "size-8", lg: "size-10" }
+        : {
+              sm: "h-7 gap-1.5 px-2.5 text-[13px]",
+              md: "h-8 px-3 text-sm",
+              lg: "h-10 px-4 text-[15px]",
+          };
+
+    /*
+        ทุก variant ประกาศสีขอบของตัวเอง รวมถึงตัวที่ "ไม่มีขอบ" ที่ใช้ transparent
+        ความหนาขอบจึงเท่ากันหมด 1px และปุ่มทุกแบบสูงเท่ากันโดยไม่ต้องชดเชย padding
+    */
+    const variants: Record<ButtonVariant, string> = {
+        primary: "border-transparent bg-accent text-on-accent hover:bg-accent-strong",
+        secondary: "border-line hover:bg-line/40",
+        ghost: "border-transparent text-muted hover:bg-line/40 hover:text-ink",
+        danger: "border-transparent bg-danger text-canvas hover:bg-danger-strong",
+        "danger-ghost": "border-transparent text-danger hover:bg-danger/10",
+    };
+
+    return `inline-flex shrink-0 items-center justify-center gap-2 rounded-md border font-medium whitespace-nowrap transition ${FOCUS} disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0 ${sizes[size]} ${variants[variant]}`;
+}
+
+/**
+ * ปุ่มเดียวของทั้งแดชบอร์ด
+ *
+ * `icon` = ปุ่มที่มีแต่สัญลักษณ์ ไม่มีข้อความ จะกลายเป็นสี่เหลี่ยมจัตุรัสเท่าความสูง
+ * ของขนาดนั้น และต้องส่ง `ariaLabel` มาด้วยเสมอ เพราะไม่มีข้อความให้ screen reader อ่าน
+ *
+ * `loading` ล็อกปุ่มไว้พร้อมแสดงวงหมุน โดยยังคงข้อความเดิมไว้ ความกว้างปุ่มจึงไม่
+ * กระโดดระหว่างทำงาน — เดิมแต่ละหน้าสลับข้อความเป็น "Saving…" เองซึ่งเขียนไม่เหมือนกัน
+ */
 export function Button({
     children,
     onClick,
     type = "button",
     variant = "primary",
+    size = "md",
+    icon = false,
     disabled,
+    loading = false,
+    title,
+    ariaLabel,
 }: {
     children: ReactNode;
     onClick?: () => void;
     type?: "button" | "submit";
-    variant?: "primary" | "secondary" | "danger";
+    variant?: ButtonVariant;
+    size?: ButtonSize;
+    /** ปุ่มสัญลักษณ์ล้วน — บังคับให้มี `ariaLabel` */
+    icon?: boolean;
     disabled?: boolean;
+    loading?: boolean;
+    title?: string;
+    ariaLabel?: string;
 }) {
-    const styles = {
-        primary: "bg-accent text-on-accent hover:bg-accent-strong",
-        secondary: "border border-line hover:bg-line/40",
-        danger: "bg-danger text-canvas hover:bg-danger-strong",
-    }[variant];
-
     return (
         <button
             type={type}
             onClick={onClick}
-            disabled={disabled}
-            className={`rounded-lg px-3 py-1.5 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-50 ${styles}`}
+            disabled={disabled || loading}
+            aria-busy={loading || undefined}
+            aria-label={ariaLabel}
+            title={title}
+            className={buttonClass({ size, variant, icon })}
+        >
+            {loading && (
+                <span
+                    aria-hidden
+                    className="size-3.5 shrink-0 animate-spin rounded-full border-2 border-current border-r-transparent motion-reduce:animate-none"
+                />
+            )}
+            {children}
+        </button>
+    );
+}
+
+/**
+ * ปุ่มตัวกรองแบบกลุ่ม — ใช้ที่ Appeals, Suspended, Commands และแถบช่วงวันที่
+ *
+ * เดิมทั้งสี่ที่คัดลอกคลาสชุดเดียวกันไว้เอง และตัวที่ถูกเลือก (ไม่มีขอบ) เตี้ยกว่า
+ * ตัวที่ไม่ถูกเลือก (มีขอบ) อยู่ 2px ทำให้แถวปุ่มขยับตอนสลับตัวเลือก
+ */
+export function Chip({
+    children,
+    active,
+    onClick,
+}: {
+    children: ReactNode;
+    active: boolean;
+    onClick: () => void;
+}) {
+    return (
+        <button
+            type="button"
+            onClick={onClick}
+            aria-pressed={active}
+            className={`inline-flex h-7 shrink-0 items-center rounded-md border px-2.5 text-xs font-medium whitespace-nowrap transition ${FOCUS} ${
+                active
+                    ? "border-accent bg-accent text-on-accent"
+                    : "border-line hover:bg-line/40"
+            }`}
         >
             {children}
         </button>
@@ -77,8 +195,11 @@ export function Badge({
         info: "bg-info/15 text-info",
     }[tone];
 
+    // min-h แทน h เพราะป้ายอย่าง "Missing permission: …" ยาวพอจะขึ้นบรรทัดที่สอง
     return (
-        <span className={`inline-flex rounded-md px-2 py-0.5 text-xs font-medium ${styles}`}>
+        <span
+            className={`inline-flex min-h-5 items-center rounded-md px-2 py-0.5 text-xs font-medium ${styles}`}
+        >
             {children}
         </span>
     );
@@ -110,6 +231,13 @@ export function Empty({ children }: { children: ReactNode }) {
     );
 }
 
+/**
+ * ป้ายกำกับ + control + คำอธิบาย
+ *
+ * ระยะห่างเป็นหน้าที่ของ `Field` ไม่ใช่ของ `inputClass` — เดิม `inputClass` แบก
+ * `mt-1` ติดตัวไปทุกที่ ทำให้ช่องกรอกที่อยู่นอกฟอร์ม (เช่นในหัวการ์ด) ต้องเขียน
+ * `mt-0` ทับ ซึ่งเป็นการหวังพึ่งลำดับของ utility ที่ Tailwind ไม่ได้รับประกัน
+ */
 export function Field({
     label,
     hint,
@@ -120,16 +248,17 @@ export function Field({
     children: ReactNode;
 }) {
     return (
-        <label className="block">
+        <label className="grid gap-1">
             <span className="text-sm font-medium">{label}</span>
             {children}
-            {hint && <span className="mt-1 block text-xs text-muted">{hint}</span>}
+            {hint && <span className="text-xs text-muted">{hint}</span>}
         </label>
     );
 }
 
+/** ใช้กับทั้ง `<input>` และ `<select>` — สูง 32px เท่าปุ่มขนาด md */
 export const inputClass =
-    "mt-1 w-full rounded-lg border border-line bg-canvas px-3 py-1.5 text-sm";
+    `h-8 w-full rounded-md border border-line bg-canvas px-2.5 text-sm text-ink transition placeholder:text-faint ${FOCUS} disabled:cursor-not-allowed disabled:opacity-50`;
 
 /*
     Toggle switch — ใช้แทน <input type="checkbox"> ทุกที่ในแดชบอร์ด
@@ -170,7 +299,7 @@ export function Toggle({
         >
             <span
                 aria-hidden
-                className={`mt-0.5 inline-flex shrink-0 items-center rounded-full border px-0.5 transition group-focus-visible:ring-2 group-focus-visible:ring-accent-strong group-focus-visible:ring-offset-2 group-focus-visible:ring-offset-canvas ${dims.track} ${
+                className={`mt-0.5 inline-flex shrink-0 items-center rounded-full border px-0.5 transition group-focus-visible:outline-2 group-focus-visible:outline-offset-2 group-focus-visible:outline-accent-strong ${dims.track} ${
                     checked
                         ? "border-accent-strong bg-accent"
                         : "border-line bg-line group-enabled:group-hover:border-accent"

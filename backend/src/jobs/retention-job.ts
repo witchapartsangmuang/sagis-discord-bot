@@ -1,6 +1,7 @@
 import { prisma } from '../database/prisma.js';
 import {
     DEFAULT_RETENTION_DAYS,
+    DEFAULT_SESSION_RETENTION_DAYS,
     listRetentionPolicies,
 } from '../modules/settings/guild-settings-service.js';
 import { env } from '../shared/env.js';
@@ -21,6 +22,8 @@ export type RetentionReport = {
     aiFeedbackDeleted: number;
     /** DEC-AI-04 — ข้อความ prompt/คำตอบใช้ retention เดียวกับ AI log */
     aiTranscriptsDeleted: number;
+    /** Phase 4C — ช่วงเวลาที่อยู่ในห้อง มี retention แยกเพราะรายงานต้องย้อนได้ไกลกว่า */
+    voiceSessionsDeleted: number;
 };
 
 /**
@@ -114,6 +117,32 @@ export async function runRetention(now = new Date()): Promise<RetentionReport> {
         where: { expiresAt: { lt: now } },
     });
 
+    /**
+     * Phase 4C — ลบ VoiceSession ที่เกินอายุ
+     *
+     * โครงเดียวกับ VoiceActivityEvent เป๊ะ ๆ: guild ที่ตั้งค่าเองใช้ค่าของตัวเอง
+     * ที่เหลือใช้ค่าเริ่มต้น การแยกสองรอบแบบนี้ทำให้ guild ที่ยังไม่เคยตั้งค่า
+     * ไม่ถูกลืมไปเงียบ ๆ เหมือนที่จะเกิดถ้าวนแค่ตาราง GuildSettings
+     */
+    let voiceSessionsDeleted = 0;
+
+    for (const policy of policies) {
+        const cutoff = new Date(now.getTime() - policy.sessionRetentionDays * DAY_MS);
+        const result = await prisma.voiceSession.deleteMany({
+            where: { guildId: policy.guildId, joinedAt: { lt: cutoff } },
+        });
+        voiceSessionsDeleted += result.count;
+    }
+
+    const defaultSessionCutoff = new Date(now.getTime() - DEFAULT_SESSION_RETENTION_DAYS * DAY_MS);
+    const defaultSessions = await prisma.voiceSession.deleteMany({
+        where: {
+            joinedAt: { lt: defaultSessionCutoff },
+            ...(customGuildIds.length > 0 ? { guildId: { notIn: customGuildIds } } : {}),
+        },
+    });
+    voiceSessionsDeleted += defaultSessions.count;
+
     const report: RetentionReport = {
         leaveEventsDeleted,
         alertsDeleted: alerts.count,
@@ -121,6 +150,7 @@ export async function runRetention(now = new Date()): Promise<RetentionReport> {
         aiLogsDeleted,
         aiFeedbackDeleted,
         aiTranscriptsDeleted,
+        voiceSessionsDeleted,
     };
 
     log.info(report, 'retention run complete');

@@ -1,6 +1,8 @@
-import { MessageFlags, SlashCommandBuilder } from 'discord.js';
+import { ChannelType, MessageFlags, SlashCommandBuilder } from 'discord.js';
 import type { GuildMember } from 'discord.js';
 import { askAi, askWeb } from '../../ai/services/ask-service.js';
+import { explainLock } from '../../ai/services/explain-service.js';
+import { buildFeedbackRow } from '../../ai/services/feedback-service.js';
 import { effectiveModels } from '../../ai/config.js';
 import { getGuildSettings } from '../../modules/settings/guild-settings-service.js';
 import { isModerator } from './helpers.js';
@@ -87,6 +89,15 @@ function renderWebAnswer(
 
 export const aiCommand: CommandDefinition = {
     name: 'ai',
+    category: 'AI',
+    access: 'AI_ROLE',
+    usage: [
+        '/ai question:ตอนนี้ใครถูกระงับอยู่บ้าง',
+        '/ai question:ห้องไหนมีคนถูกระงับบ่อยที่สุดสัปดาห์นี้',
+        '/ai question:yt-dlp คืออะไร web:True',
+    ],
+    notes:
+        'ตอบเฉพาะผู้ถามเห็น เพราะคำตอบมีข้อมูลการลงโทษของสมาชิกคนอื่น · ช่อง model เลือกได้เฉพาะที่ผู้ดูแลติ๊กอนุญาตไว้ในหน้า AI · AI อ่านข้อมูลได้เท่านั้น สั่งระงับหรือปลดระงับไม่ได้ (AC-AI-01)',
     data: new SlashCommandBuilder()
         .setName('ai')
         .setDescription('ถาม AI เกี่ยวกับข้อมูล voice ของ server นี้ (ตอบเฉพาะคุณเห็น)')
@@ -183,7 +194,10 @@ export const aiCommand: CommandDefinition = {
                 return;
             }
 
-            await interaction.editReply({ content: renderWebAnswer(web, false) });
+            await interaction.editReply({
+                content: renderWebAnswer(web, false),
+                components: web.requestLogId ? [buildFeedbackRow(web.requestLogId)] : [],
+            });
             return;
         }
 
@@ -227,7 +241,10 @@ export const aiCommand: CommandDefinition = {
             });
 
             if (web.ok && web.confident) {
-                await interaction.editReply({ content: renderWebAnswer(web, true) });
+                await interaction.editReply({
+                    content: renderWebAnswer(web, true),
+                    components: web.requestLogId ? [buildFeedbackRow(web.requestLogId)] : [],
+                });
                 return;
             }
         }
@@ -247,8 +264,115 @@ export const aiCommand: CommandDefinition = {
             `-# ${result.model} · ${result.latencyMs} ms · อ้างอิง ${result.citedRecordIds.length} รายการ`,
         );
 
-        await interaction.editReply({ content: lines.join('\n').slice(0, MAX_DISCORD_MESSAGE) });
+        await interaction.editReply({
+            content: lines.join('\n').slice(0, MAX_DISCORD_MESSAGE),
+            // FR-AI-13 — ปุ่มติดมากับคำตอบ เพราะ feedback ที่ต้องพิมพ์คำสั่งใหม่ไม่มีใครส่ง
+            components: result.requestLogId ? [buildFeedbackRow(result.requestLogId)] : [],
+        });
     },
 };
 
-export const aiCommands: CommandDefinition[] = [aiCommand];
+/**
+ * FR-AI ระยะที่ 5 ข้อ 7 — Explain Lock
+ *
+ * ## ทำไมสมาชิกทั่วไปใช้ได้ ต่างจาก `/ai`
+ *
+ * `/ai` ป้อนข้อมูลของทั้ง server ให้โมเดล คำตอบจึงมีเรื่องของสมาชิกคนอื่นได้
+ * จึงจำกัดด้วย `aiAllowedRoleIds` ส่วนคำสั่งนี้ป้อนเฉพาะหลักฐานของการระงับ
+ * **ครั้งเดียว** ของคนเดียว — ถามเรื่องของตัวเองจึงไม่เปิดเผยอะไรที่เจ้าตัว
+ * ไม่มีสิทธิ์เห็นอยู่แล้ว (`/status` กับ `/my-voice-history` ก็ให้ข้อมูลชุดนี้)
+ *
+ * การถามเรื่องของ **คนอื่น** ต้องเป็นผู้ดูแลเท่านั้น ซึ่งเป็นเส้นเดียวกับที่
+ * `/voice-status` ใช้อยู่
+ */
+const whyCommand: CommandDefinition = {
+    name: 'why',
+    category: 'AI',
+    access: 'EVERYONE',
+    usage: [
+        '/why',
+        '/why user:@สมาชิก',
+        '/why channel:#ห้องประชุม',
+    ],
+    notes:
+        'ไม่ระบุ user = ของตัวเอง · ระบุคนอื่นได้เฉพาะผู้ที่มีสิทธิ์ Manage Server · อธิบายจากหลักฐานจริงที่บันทึกไว้ ไม่ได้เดา',
+    data: new SlashCommandBuilder()
+        .setName('why')
+        .setDescription('ให้ AI อธิบายว่าทำไมถึงถูกระงับ โดยอ้างจากหลักฐานจริง')
+        .setDMPermission(false)
+        .addUserOption((option) =>
+            option
+                .setName('user')
+                .setDescription('ไม่ระบุ = ของคุณเอง (ระบุคนอื่นได้เฉพาะผู้ดูแล)'),
+        )
+        .addChannelOption((option) =>
+            option
+                .setName('channel')
+                .setDescription('ไม่ระบุ = การระงับครั้งล่าสุดไม่ว่าห้องไหน')
+                .addChannelTypes(ChannelType.GuildVoice, ChannelType.GuildStageVoice),
+        )
+        .toJSON(),
+
+    handler: async ({ interaction, guildId }) => {
+        const target = interaction.options.getUser('user');
+        const askingAboutSomeoneElse = target !== null && target.id !== interaction.user.id;
+
+        if (askingAboutSomeoneElse && !isModerator(interaction)) {
+            await interaction.reply({
+                content: 'ดูเหตุผลการระงับของคนอื่นได้เฉพาะผู้ที่มีสิทธิ์ Manage Server',
+                flags: MessageFlags.Ephemeral,
+            });
+            return;
+        }
+
+        // ephemeral เสมอ — เหตุผลการถูกลงโทษเป็นเรื่องของเจ้าตัวกับผู้ดูแล
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
+        const channelNames = new Map<string, string>();
+        const guild = interaction.guild;
+
+        if (guild) {
+            for (const [id, channel] of guild.channels.cache) channelNames.set(id, channel.name);
+        }
+
+        const result = await explainLock({
+            guildId,
+            actorUserId: interaction.user.id,
+            targetUserId: target?.id ?? interaction.user.id,
+            channelId: interaction.options.getChannel('channel')?.id ?? null,
+            channelNames,
+        });
+
+        if (!result.ok) {
+            const lines = [`⚠️ ${result.reason}`];
+            if (result.blockers?.length) {
+                lines.push('', ...result.blockers.map((blocker) => `• ${blocker}`));
+            }
+
+            await interaction.editReply({ content: lines.join('\n').slice(0, MAX_DISCORD_MESSAGE) });
+            return;
+        }
+
+        const lines = [result.answer];
+
+        if (!result.confident) {
+            lines.push('', '⚠️ หลักฐานที่มีไม่พอจะอธิบายได้ครบ');
+        }
+
+        if (result.limitations) {
+            lines.push(`-# ข้อจำกัด: ${result.limitations}`);
+        }
+
+        lines.push(
+            `-# ${result.model} · อ้างอิง ${result.citedRecordIds.length} รายการ` +
+                ' · ไม่เห็นด้วยให้ใช้ /appeal เพื่อให้ผู้ดูแลพิจารณา',
+        );
+
+        await interaction.editReply({
+            content: lines.join('\n').slice(0, MAX_DISCORD_MESSAGE),
+            components: result.requestLogId ? [buildFeedbackRow(result.requestLogId)] : [],
+        });
+    },
+};
+
+export const aiCommands: CommandDefinition[] = [aiCommand, whyCommand];

@@ -15,7 +15,21 @@ import type { SessionUser } from "@/lib/types";
  * รับ `user` เข้ามาได้เมื่อหน้านั้นดึงข้อมูล session ไปแล้ว เพื่อไม่ยิง
  * `/api/auth/me` ซ้ำสองครั้งในหน้าเดียว
  */
-export function SessionMenu({ user }: { user?: SessionUser | null }) {
+/**
+ * `layout` เลือกทรงตามที่ทางที่มันไปอยู่ ไม่ใช่ตามความชอบ
+ *
+ * `inline` สำหรับแถบแนวนอนที่มีที่กว้าง (หน้าเลือก server, แถบบนของจอแคบ)
+ * `stacked` สำหรับก้น sidebar ที่กว้างแค่ 240px ซึ่งวางเรียงแนวนอนไม่พอ —
+ * ชื่อ Discord ยาวได้ถึง 32 ตัวและเป็นภาษาไทยได้ พอมาอยู่ข้างปุ่มในพื้นที่นั้น
+ * จะเบียดปุ่มจนอ่านไม่ออกทั้งคู่
+ */
+export function SessionMenu({
+    user,
+    layout = "inline",
+}: {
+    user?: SessionUser | null;
+    layout?: "inline" | "stacked";
+}) {
     const router = useRouter();
     const fetched = useApi<SessionUser>(user === undefined ? "/api/auth/me" : null);
     const [busy, setBusy] = useState(false);
@@ -44,22 +58,37 @@ export function SessionMenu({ user }: { user?: SessionUser | null }) {
             });
     };
 
-    return (
-        <div className="flex items-center gap-2 text-sm">
-            {current.avatarUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={current.avatarUrl} alt="" className="size-6 rounded-full" />
-            ) : null}
+    const stacked = layout === "stacked";
+    const displayName = current.globalName ?? current.username;
 
-            <span className="hidden text-muted sm:inline">
-                {current.globalName ?? current.username}
+    return (
+        <div className={stacked ? "space-y-2 text-sm" : "flex items-center gap-2 text-sm"}>
+            <span className="flex min-w-0 items-center gap-2">
+                {current.avatarUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={current.avatarUrl} alt="" className="size-6 shrink-0 rounded-full" />
+                ) : null}
+
+                {/*
+                    ทรง stacked แสดงชื่อเสมอและตัดด้วย `truncate` — ที่ก้น sidebar
+                    ชื่อคือสิ่งเดียวที่ตอบว่า "ตอนนี้เป็นใคร" จะซ่อนตามความกว้าง
+                    เหมือนทรง inline ไม่ได้ ส่วน `title` ไว้ให้เห็นชื่อเต็มตอนถูกตัด
+                */}
+                <span
+                    title={stacked ? displayName : undefined}
+                    className={`min-w-0 truncate text-muted ${stacked ? "" : "hidden sm:inline"}`}
+                >
+                    {displayName}
+                </span>
             </span>
 
             <button
                 onClick={signOut}
                 disabled={busy}
                 title={failed ? "Sign-out failed — your session is still active. Try again." : undefined}
-                className={`rounded-lg border px-2.5 py-1 font-medium transition disabled:opacity-50 ${
+                className={`inline-flex h-7 items-center justify-center rounded-md border px-2.5 font-medium whitespace-nowrap transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-strong disabled:cursor-not-allowed disabled:opacity-50 ${
+                    stacked ? "w-full" : ""
+                } ${
                     failed
                         ? "border-danger/50 text-danger hover:bg-danger/10"
                         : "border-line hover:bg-line/40"

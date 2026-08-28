@@ -13,13 +13,39 @@ import { ChannelType, Events } from 'discord.js';
 import type { Client, VoiceBasedChannel } from 'discord.js';
 import { logger } from '../../shared/logger.js';
 import { musicLimits } from './config.js';
-import { createAudioPipeline, type AudioPipeline } from './resolver.js';
-import { clearQueue, dequeue, enqueue, queueSize, type QueuedTrack } from './queue.js';
+import {
+    MAX_VOLUME_PERCENT,
+    createAudioPipeline,
+    formatDuration,
+    type AudioPipeline,
+} from './resolver.js';
+import {
+    clearQueue,
+    dequeue,
+    enqueue,
+    listQueue,
+    moveById,
+    pushBack,
+    queueSize,
+    removeById,
+    shuffleQueue,
+    type MoveResult,
+    type QueuedTrack,
+    type TrackRequest,
+} from './queue.js';
 
 const log = logger.child({ component: 'music-player' });
 
 /** timeout ของ voice handshake — เกินนี้ถือว่าเข้าห้องไม่ได้ */
 const HANDSHAKE_TIMEOUT_MS = 20_000;
+
+/**
+ * โหมดวนซ้ำของ guild หนึ่ง
+ *
+ * `TRACK` วนเพลงเดิม `QUEUE` เอาเพลงที่จบแล้วต่อท้ายคิว — สองแบบนี้ต่างกันที่
+ * `TRACK` ไม่แตะคิวเลย คิวจึงยังรออยู่ครบตอนปิดโหมด ส่วน `QUEUE` เปลี่ยนลำดับจริง
+ */
+export type LoopMode = 'OFF' | 'TRACK' | 'QUEUE';
 
 type GuildPlayer = {
     guildId: string;
@@ -29,6 +55,24 @@ type GuildPlayer = {
     current: QueuedTrack | null;
     pipeline: AudioPipeline | null;
     idleTimer: NodeJS.Timeout | null;
+    loopMode: LoopMode;
+    /** ความดังที่ใช้กับทุกเพลงของ guild นี้ — 100 = เท่าต้นฉบับ */
+    volumePercent: number;
+    /**
+     * ms ที่ถูกข้ามไปตอนเริ่มท่อปัจจุบัน
+     *
+     * `resource.playbackDuration` นับจากจุดที่ **ท่อนี้** เริ่มส่งเสียง ไม่ใช่จากต้นเพลง
+     * หลัง `/seek` หรือ `/volume` ท่อถูกสร้างใหม่ ค่าที่มันนับจึงกลับไปเริ่มที่ศูนย์
+     * ทั้งที่เพลงเล่นมาแล้วครึ่งเรื่อง ตัวเลขนี้คือส่วนที่ต้องบวกกลับเข้าไป
+     */
+    offsetMs: number;
+    /**
+     * ห้ามวนซ้ำเพลงที่เพิ่งจบ — ใช้ครั้งเดียวแล้วรีเซ็ต
+     *
+     * ตั้งเมื่อเพลงจบเพราะถูกสั่งข้ามหรือเพราะ error ทั้งสองกรณีการเอามันกลับมา
+     * เล่นซ้ำคือสิ่งที่ตรงข้ามกับที่ผู้ใช้สั่ง และในกรณี error คือลูปไม่รู้จบ
+     */
+    suppressLoopOnce: boolean;
 };
 
 /**
@@ -82,6 +126,10 @@ async function ensurePlayer(channel: VoiceBasedChannel): Promise<GuildPlayer> {
         current: null,
         pipeline: null,
         idleTimer: null,
+        loopMode: 'OFF',
+        volumePercent: 100,
+        offsetMs: 0,
+        suppressLoopOnce: false,
     };
 
     connection.subscribe(player);
@@ -98,6 +146,9 @@ async function ensurePlayer(channel: VoiceBasedChannel): Promise<GuildPlayer> {
             { err: error, guildId: guildPlayer.guildId, title: guildPlayer.current?.title },
             'audio player error — ข้ามไปเพลงถัดไป',
         );
+
+        // เพลงที่เล่นไม่ได้ต้องไม่ถูกวนกลับมาเล่นซ้ำ ไม่งั้นได้ลูปที่ไม่มีวันจบ
+        guildPlayer.suppressLoopOnce = true;
         advance(guildPlayer);
     });
 
@@ -135,10 +186,27 @@ async function ensurePlayer(channel: VoiceBasedChannel): Promise<GuildPlayer> {
  * เบื้องหลัง จึงไม่มีอะไรต้อง await และไม่ต้องให้ผู้เรียกไปจัดการ promise
  */
 function advance(guildPlayer: GuildPlayer): void {
+    const finished = guildPlayer.current;
+    const suppressed = guildPlayer.suppressLoopOnce;
+
+    // ใช้ครั้งเดียวเสมอ — ปล่อยให้ค้างจะไปกินเพลงถัดไปที่ไม่เกี่ยวข้อง
+    guildPlayer.suppressLoopOnce = false;
+
     // ปิดท่อของเพลงที่จบไปแล้วก่อนเสมอ ไม่งั้น ffmpeg/yt-dlp ค้างเป็นซาก
     guildPlayer.pipeline?.kill();
     guildPlayer.pipeline = null;
     guildPlayer.current = null;
+
+    if (finished && !suppressed) {
+        if (guildPlayer.loopMode === 'TRACK') {
+            startTrack(guildPlayer, finished, 0);
+            return;
+        }
+
+        if (guildPlayer.loopMode === 'QUEUE') {
+            pushBack(guildPlayer.guildId, finished);
+        }
+    }
 
     const next = dequeue(guildPlayer.guildId);
 
@@ -147,22 +215,42 @@ function advance(guildPlayer: GuildPlayer): void {
         return;
     }
 
+    startTrack(guildPlayer, next, 0);
+}
+
+/**
+ * เริ่มท่อเสียงของเพลงหนึ่ง ที่ตำแหน่งที่กำหนด
+ *
+ * แยกออกมาเพราะมีสามทางที่ต้องเริ่มเพลง: เดินคิวปกติ วนซ้ำ และเริ่มเพลงเดิมใหม่
+ * ตอน `/seek` หรือ `/volume` ทั้งสามต้องตั้ง `offsetMs` และผูก pipeline เข้ากับ
+ * player ด้วยลำดับเดียวกัน ถ้าเขียนซ้ำสามที่ วันหนึ่งจะมีที่หนึ่งลืมตั้ง แล้วเวลา
+ * ที่แสดงใน `/nowplaying` จะเพี้ยนเฉพาะบางเส้นทางโดยไม่มีใครหาเจอว่าเส้นไหน
+ */
+function startTrack(guildPlayer: GuildPlayer, track: QueuedTrack, startSeconds: number): void {
     clearIdleTimer(guildPlayer);
 
     try {
-        const pipeline = createAudioPipeline(next);
+        const pipeline = createAudioPipeline(track, {
+            startSeconds,
+            volumePercent: guildPlayer.volumePercent,
+        });
         const resource = createAudioResource(pipeline.stream, { inputType: StreamType.OggOpus });
 
         guildPlayer.pipeline = pipeline;
-        guildPlayer.current = next;
+        guildPlayer.current = track;
+        guildPlayer.offsetMs = Math.round(startSeconds * 1_000);
         guildPlayer.player.play(resource);
 
         log.info(
-            { guildId: guildPlayer.guildId, title: next.title, remaining: queueSize(guildPlayer.guildId) },
+            { guildId: guildPlayer.guildId, title: track.title, remaining: queueSize(guildPlayer.guildId) },
             'now playing',
         );
     } catch (error) {
-        log.warn({ err: error, title: next.title }, 'เริ่มเล่นไม่สำเร็จ — ข้ามเพลงนี้');
+        log.warn({ err: error, title: track.title }, 'เริ่มเล่นไม่สำเร็จ — ข้ามเพลงนี้');
+
+        // ล้าง current ก่อนเดินต่อ ไม่งั้น advance() จะเห็นมันเป็น "เพลงที่เพิ่งจบ"
+        // แล้ววนกลับมาเริ่มเพลงที่เริ่มไม่ได้ตัวเดิมซ้ำอีก
+        guildPlayer.current = null;
         advance(guildPlayer);
     }
 }
@@ -229,7 +317,7 @@ export type PlayResult =
  */
 export async function play(
     channel: VoiceBasedChannel,
-    track: QueuedTrack,
+    track: TrackRequest,
     maxQueueSize: number,
 ): Promise<PlayResult> {
     const existing = players.get(channel.guild.id);
@@ -279,17 +367,29 @@ export function nowPlaying(guildId: string): NowPlaying | null {
     const guildPlayer = players.get(guildId);
     if (!guildPlayer?.current) return null;
 
+    return {
+        track: guildPlayer.current,
+        channelId: guildPlayer.channelId,
+        playbackDurationMs: elapsedMs(guildPlayer),
+    };
+}
+
+/**
+ * เวลาที่เล่นมาแล้วจริงของเพลงปัจจุบัน
+ *
+ * `playbackDuration` ของ resource นับเฉพาะช่วงที่ท่อ**ตัวปัจจุบัน**ส่งเสียง จึงต้อง
+ * บวก `offsetMs` ที่ถูกข้ามไปตอนสร้างท่อ ไม่งั้นทุกครั้งที่มีคนปรับความดัง เวลาจะ
+ * กระโดดกลับไปศูนย์ทั้งที่เพลงไม่ได้เริ่มใหม่
+ */
+function elapsedMs(guildPlayer: GuildPlayer): number {
     const state = guildPlayer.player.state;
-    const playbackDurationMs =
+
+    const inPipeline =
         state.status === AudioPlayerStatus.Playing || state.status === AudioPlayerStatus.Paused
             ? state.resource.playbackDuration
             : 0;
 
-    return {
-        track: guildPlayer.current,
-        channelId: guildPlayer.channelId,
-        playbackDurationMs,
-    };
+    return guildPlayer.offsetMs + inPipeline;
 }
 
 /** ห้องที่ bot อยู่ตอนนี้ — null = ไม่ได้อยู่ห้องไหน */
@@ -311,6 +411,15 @@ export function skip(guildId: string): SkipResult {
     if (!guildPlayer?.current) return { ok: false, reason: 'ตอนนี้ไม่มีเพลงที่เล่นอยู่' };
 
     const skipped = guildPlayer.current;
+
+    /**
+     * ข้าม = ไม่เอาเพลงนี้ ไม่ว่าโหมดวนซ้ำจะเปิดอยู่แบบไหน
+     *
+     * ถ้าปล่อยให้ `TRACK` ทำงานต่อ การกด `/skip` จะไม่มีผลอะไรเลยนอกจากเริ่มเพลง
+     * เดิมใหม่ ซึ่งอ่านเหมือนคำสั่งเสีย ส่วน `QUEUE` ก็จะเอาเพลงที่เพิ่งถูกปฏิเสธ
+     * ไปต่อท้ายให้กลับมาอีกรอบ
+     */
+    guildPlayer.suppressLoopOnce = true;
     guildPlayer.player.stop(true);
 
     return { ok: true, skipped };
@@ -326,6 +435,139 @@ export function stop(guildId: string): StopResult {
     destroyPlayer(guildId, 'ผู้ใช้สั่งหยุด');
 
     return { ok: true, clearedCount };
+}
+
+
+/* ────────────────────────────────────────────────────────────────────────────
+   ทางเข้าของ Dashboard
+
+   ทุกฟังก์ชันในกลุ่มนี้ถูกเรียกจาก `control-server.ts` เท่านั้น ไม่ใช่จาก
+   slash command — Dashboard อยู่คนละ process จึงเข้าถึง `players` ตรง ๆ ไม่ได้
+
+   ## ทำไมไม่ให้ Dashboard สั่งให้ bot เข้าห้องเองได้
+
+   คำสั่งเพลงทุกตัวใน Discord ผูกกับ "ห้องที่ผู้สั่งอยู่" ซึ่งเป็นบริบทที่หน้าเว็บ
+   ไม่มี ถ้าให้เว็บเลือกห้องเองได้ ผู้ดูแลที่ไม่ได้อยู่ในห้องไหนเลยจะสั่งให้ bot
+   ไปโผล่ในห้องที่มีคนคุยกันอยู่ได้ ซึ่งเป็นการรบกวนที่ไม่มีใครในห้องนั้นร้องขอ
+   กลุ่มนี้จึงทำงานได้เฉพาะกับ player ที่ **มีอยู่แล้ว** จากการที่มีคนสั่ง `/play`
+   ──────────────────────────────────────────────────────────────────────────── */
+
+export type PlayerStatus = 'PLAYING' | 'PAUSED' | 'BUFFERING' | 'IDLE' | 'DISCONNECTED';
+
+export type PlayerSnapshot = {
+    /** false = bot ไม่ได้อยู่ในห้อง voice ของ guild นี้ */
+    connected: boolean;
+    channelId: string | null;
+    status: PlayerStatus;
+    current: QueuedTrack | null;
+    /** ms ที่ส่งเสียงออกไปแล้วของเพลงปัจจุบัน */
+    playbackDurationMs: number;
+    loopMode: LoopMode;
+    volumePercent: number;
+    queue: QueuedTrack[];
+};
+
+const STATUS_BY_AUDIO_STATE: Record<string, PlayerStatus> = {
+    [AudioPlayerStatus.Playing]: 'PLAYING',
+    [AudioPlayerStatus.Paused]: 'PAUSED',
+    [AudioPlayerStatus.AutoPaused]: 'PAUSED',
+    [AudioPlayerStatus.Buffering]: 'BUFFERING',
+    [AudioPlayerStatus.Idle]: 'IDLE',
+};
+
+/** สถานะทั้งก้อนของ guild หนึ่ง — คำตอบเดียวที่หน้าเว็บต้องใช้เรนเดอร์ทั้งหน้า */
+export function snapshot(guildId: string): PlayerSnapshot {
+    const guildPlayer = players.get(guildId);
+
+    if (!guildPlayer) {
+        return {
+            connected: false,
+            channelId: null,
+            status: 'DISCONNECTED',
+            current: null,
+            playbackDurationMs: 0,
+            loopMode: 'OFF',
+            volumePercent: 100,
+            queue: [...listQueue(guildId)],
+        };
+    }
+
+    const state = guildPlayer.player.state;
+
+    return {
+        connected: true,
+        channelId: guildPlayer.channelId,
+        status: STATUS_BY_AUDIO_STATE[state.status] ?? 'IDLE',
+        current: guildPlayer.current,
+        playbackDurationMs: elapsedMs(guildPlayer),
+        loopMode: guildPlayer.loopMode,
+        volumePercent: guildPlayer.volumePercent,
+        queue: [...listQueue(guildId)],
+    };
+}
+
+export type DashboardEnqueueResult =
+    | { ok: true; track: QueuedTrack; startedNow: boolean; position: number }
+    | { ok: false; reason: string };
+
+/**
+ * เติมเพลงเข้าคิวของ player ที่เปิดอยู่แล้ว
+ *
+ * ต่างจาก `play()` ตรงที่ **ไม่เข้าห้องให้** — ถ้ายังไม่มี player ก็ปฏิเสธไปตรง ๆ
+ * ด้วยเหตุผลที่อธิบายไว้ด้านบนของกลุ่มนี้
+ */
+export function enqueueFromDashboard(
+    guildId: string,
+    request: TrackRequest,
+    maxQueueSize: number,
+): DashboardEnqueueResult {
+    const guildPlayer = players.get(guildId);
+
+    if (!guildPlayer) {
+        return {
+            ok: false,
+            reason: 'bot ไม่ได้อยู่ในห้อง voice — ให้คนในห้องเริ่มด้วย /play ก่อน แล้วค่อยเติมจากหน้านี้',
+        };
+    }
+
+    const queued = enqueue(guildId, request, maxQueueSize);
+    if (!queued.ok) return { ok: false, reason: queued.reason };
+
+    // มี player แต่ไม่มีเพลงที่เล่นอยู่ = กำลังนับถอยหลังจะออกจากห้อง ให้เริ่มเล่นเลย
+    if (!guildPlayer.current) {
+        advance(guildPlayer);
+
+        return { ok: true, track: queued.track, startedNow: true, position: 1 };
+    }
+
+    return { ok: true, track: queued.track, startedNow: false, position: queued.position };
+}
+
+export type RemoveResult = { ok: true; removed: QueuedTrack } | { ok: false; reason: string };
+
+export function removeTrack(guildId: string, trackId: string): RemoveResult {
+    const removed = removeById(guildId, trackId);
+
+    if (!removed) {
+        return { ok: false, reason: 'ไม่พบเพลงนี้ในคิวแล้ว — อาจถูกเล่นหรือลบไปก่อน' };
+    }
+
+    return { ok: true, removed };
+}
+
+export function moveTrack(guildId: string, trackId: string, toIndex: number): MoveResult {
+    return moveById(guildId, trackId, toIndex);
+}
+
+/**
+ * ล้างเฉพาะคิวที่รออยู่ โดยให้เพลงปัจจุบันเล่นต่อจนจบ
+ *
+ * แยกจาก `stop()` โดยเจตนา — `stop()` ตัดเสียงกลางคันแล้วออกจากห้อง ส่วนอันนี้
+ * คือ "เลิกคิวที่ต่อไว้" ซึ่งเป็นสิ่งที่ผู้ดูแลต้องการบ่อยกว่าตอนคิวถูกถมจนยาว
+ * แต่เพลงที่กำลังเล่นอยู่ไม่ได้มีอะไรผิด
+ */
+export function clearPending(guildId: string): { ok: true; clearedCount: number } {
+    return { ok: true, clearedCount: clearQueue(guildId) };
 }
 
 /** เรียกตอน shutdown — ปิด connection ให้หมดก่อน client.destroy() */
@@ -367,4 +609,167 @@ export function registerMusicVoiceWatcher(client: Client): void {
             log.warn({ err: error }, 'music voice watcher failed');
         }
     });
+}
+
+/* ────────────────────────────────────────────────────────────────────────────
+   การควบคุมการเล่น — เรียกได้ทั้งจาก slash command และจาก Dashboard
+
+   ต่างจากกลุ่ม "ทางเข้าของ Dashboard" ข้างบนตรงที่กลุ่มนี้ไม่ต้องการบริบทของห้อง
+   ที่ผู้สั่งอยู่เลย มันแค่เปลี่ยนสถานะของ player ที่มีอยู่แล้ว จึงใช้ร่วมกันได้
+   ทั้งสองทางโดยไม่ต้องมีสองชุด
+   ──────────────────────────────────────────────────────────────────────────── */
+
+export type ToggleResult = { ok: true; track: QueuedTrack } | { ok: false; reason: string };
+
+export function pause(guildId: string): ToggleResult {
+    const guildPlayer = players.get(guildId);
+    if (!guildPlayer?.current) return { ok: false, reason: 'ตอนนี้ไม่มีเพลงที่เล่นอยู่' };
+
+    if (guildPlayer.player.state.status === AudioPlayerStatus.Paused) {
+        return { ok: false, reason: 'หยุดชั่วคราวอยู่แล้ว' };
+    }
+
+    /**
+     * `pause()` หยุดส่ง packet แต่ไม่ปิดท่อ
+     *
+     * ffmpeg กับ yt-dlp ยังอยู่และ buffer ของมันจะเต็มแล้วหยุดเขียนไปเอง (backpressure)
+     * การปิดท่อแล้วเปิดใหม่ตอน resume จะทำให้เสียงกระโดดและกินเวลาโหลดใหม่ทุกครั้ง
+     * ส่วนกรณีที่คนลืมกด resume ทิ้งไว้ มี `MUSIC_IDLE_DISCONNECT_SECONDS` รับอยู่แล้ว
+     */
+    if (!guildPlayer.player.pause(true)) {
+        return { ok: false, reason: 'หยุดชั่วคราวไม่สำเร็จ' };
+    }
+
+    return { ok: true, track: guildPlayer.current };
+}
+
+export function resume(guildId: string): ToggleResult {
+    const guildPlayer = players.get(guildId);
+    if (!guildPlayer?.current) return { ok: false, reason: 'ตอนนี้ไม่มีเพลงที่เล่นอยู่' };
+
+    if (guildPlayer.player.state.status !== AudioPlayerStatus.Paused) {
+        return { ok: false, reason: 'เพลงกำลังเล่นอยู่แล้ว' };
+    }
+
+    if (!guildPlayer.player.unpause()) {
+        return { ok: false, reason: 'เล่นต่อไม่สำเร็จ' };
+    }
+
+    return { ok: true, track: guildPlayer.current };
+}
+
+export type LoopResult = { ok: true; mode: LoopMode } | { ok: false; reason: string };
+
+export function setLoop(guildId: string, mode: LoopMode): LoopResult {
+    const guildPlayer = players.get(guildId);
+    if (!guildPlayer) return { ok: false, reason: 'bot ไม่ได้อยู่ในห้อง voice ของ server นี้' };
+
+    guildPlayer.loopMode = mode;
+
+    return { ok: true, mode };
+}
+
+export function currentLoop(guildId: string): LoopMode {
+    return players.get(guildId)?.loopMode ?? 'OFF';
+}
+
+export type ShuffleResult = { ok: true; count: number } | { ok: false; reason: string };
+
+export function shuffleUpcoming(guildId: string): ShuffleResult {
+    const count = queueSize(guildId);
+
+    if (count < 2) {
+        return { ok: false, reason: 'ต้องมีเพลงรออยู่ในคิวอย่างน้อย 2 เพลงจึงจะสลับได้' };
+    }
+
+    return { ok: true, count: shuffleQueue(guildId) };
+}
+
+export type VolumeResult = { ok: true; volumePercent: number } | { ok: false; reason: string };
+
+/**
+ * ปรับความดัง
+ *
+ * ## ทำไมต้องเริ่มเพลงเดิมใหม่
+ *
+ * ความดังถูกใส่ตอน encode ที่ ffmpeg (เหตุผลเต็มอยู่ที่ `volumeArgs()` ใน resolver)
+ * ท่อที่เดินอยู่จึงเปลี่ยนค่าไม่ได้ ทางเดียวคือสร้างท่อใหม่ที่ตำแหน่งเดิม ผู้ฟังจะ
+ * ได้ยินสะดุดสั้น ๆ หนึ่งครั้ง ซึ่งเป็นราคาที่ยอมจ่ายเพื่อไม่ต้องพา native addon
+ * เข้ามาทั้งก้อนเพียงเพื่อฟีเจอร์นี้
+ *
+ * ค่าที่ตั้งอยู่กับ guild ไม่ใช่กับเพลง เพลงถัดไปในคิวจึงดังเท่ากันโดยไม่ต้องสั่งซ้ำ
+ */
+export function setVolume(guildId: string, volumePercent: number): VolumeResult {
+    const guildPlayer = players.get(guildId);
+    if (!guildPlayer) return { ok: false, reason: 'bot ไม่ได้อยู่ในห้อง voice ของ server นี้' };
+
+    const clamped = Math.max(0, Math.min(Math.round(volumePercent), MAX_VOLUME_PERCENT));
+
+    guildPlayer.volumePercent = clamped;
+
+    // ไม่มีเพลงเล่นอยู่ก็จบแค่จำค่าไว้ให้เพลงถัดไป ไม่ต้องเริ่มอะไรใหม่
+    if (!guildPlayer.current) return { ok: true, volumePercent: clamped };
+
+    if (!restartCurrent(guildPlayer, Math.floor(elapsedMs(guildPlayer) / 1_000))) {
+        return { ok: false, reason: 'ปรับความดังไม่สำเร็จ — เพลงยังเล่นต่อด้วยความดังเดิม' };
+    }
+
+    return { ok: true, volumePercent: clamped };
+}
+
+export type SeekResult = { ok: true; positionSeconds: number } | { ok: false; reason: string };
+
+export function seek(guildId: string, positionSeconds: number): SeekResult {
+    const guildPlayer = players.get(guildId);
+    if (!guildPlayer?.current) return { ok: false, reason: 'ตอนนี้ไม่มีเพลงที่เล่นอยู่' };
+
+    const duration = guildPlayer.current.durationSeconds;
+
+    if (positionSeconds >= duration) {
+        return { ok: false, reason: `เพลงนี้ยาว ${formatDuration(duration)} เท่านั้น` };
+    }
+
+    const target = Math.max(0, Math.floor(positionSeconds));
+
+    if (!restartCurrent(guildPlayer, target)) {
+        return { ok: false, reason: 'ย้ายตำแหน่งไม่สำเร็จ — เพลงยังเล่นต่อจากจุดเดิม' };
+    }
+
+    return { ok: true, positionSeconds: target };
+}
+
+/**
+ * เริ่มเพลงที่กำลังเล่นอยู่ใหม่ที่ตำแหน่งอื่น
+ *
+ * ## ลำดับสำคัญ: สร้างท่อใหม่ให้ได้ก่อน แล้วค่อยฆ่าท่อเก่า
+ *
+ * ถ้าฆ่าก่อน stream ของ resource ปัจจุบันจะจบลง `AudioPlayer` เห็นเป็น `Idle` แล้ว
+ * `advance()` จะเดินคิวไปเพลงถัดไป — ผู้ใช้ที่แค่ปรับความดังจะโดนข้ามเพลงแทน
+ * การ `play()` ทับด้วย resource ใหม่แบบ synchronous ทำให้ไม่มีช่วงไหนที่ player
+ * ว่างพอจะเข้าสถานะ `Idle` ได้เลย
+ */
+function restartCurrent(guildPlayer: GuildPlayer, startSeconds: number): boolean {
+    const track = guildPlayer.current;
+    if (!track) return false;
+
+    const previous = guildPlayer.pipeline;
+
+    try {
+        const pipeline = createAudioPipeline(track, {
+            startSeconds,
+            volumePercent: guildPlayer.volumePercent,
+        });
+        const resource = createAudioResource(pipeline.stream, { inputType: StreamType.OggOpus });
+
+        guildPlayer.pipeline = pipeline;
+        guildPlayer.offsetMs = startSeconds * 1_000;
+        guildPlayer.player.play(resource);
+    } catch (error) {
+        log.warn({ err: error, title: track.title }, 'เริ่มท่อใหม่ไม่สำเร็จ');
+        return false;
+    }
+
+    previous?.kill();
+
+    return true;
 }

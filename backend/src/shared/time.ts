@@ -54,3 +54,34 @@ export function formatMinuteOfDay(minuteOfDay: number): string {
 }
 
 export const DAY_NAMES_TH = ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์'];
+
+/**
+ * ชั่วโมงตาม timezone ที่ระบุ (0–23)
+ *
+ * ห่อ `localDayAndMinute()` เพราะงานที่ถามแค่ "ตอนนี้กี่โมงที่ server นั้น"
+ * ไม่ควรต้องรู้ว่าค่ามาเป็นนาทีของวัน แล้วหารเอาเองทุกที่ที่ใช้
+ */
+export function hourIn(date: Date, timeZone: string): number {
+    return Math.floor(localDayAndMinute(date, timeZone).minuteOfDay / 60);
+}
+
+/**
+ * เที่ยงคืนของวันนี้ตาม timezone ที่ระบุ คืนค่าเป็น `Date` ของ UTC
+ *
+ * ## ทำไมคำนวณจากนาทีของวัน ไม่ใช่ประกอบสตริงวันที่ใหม่
+ *
+ * การประกอบ `new Date("2026-08-28T00:00:00+07:00")` ต้องรู้ offset ของ timezone
+ * ณ วันนั้น ซึ่งเปลี่ยนได้ตาม DST การถอยหลังจากเวลาปัจจุบันด้วยจำนวนนาทีที่
+ * ผ่านไปแล้วของวัน ใช้ได้กับทุก timezone โดยไม่ต้องรู้ offset เลย
+ *
+ * ใช้กับงานที่ถามว่า "วันนี้ทำไปหรือยัง" ซึ่งความคลาดเคลื่อนระดับชั่วโมงในวันที่
+ * มี DST เปลี่ยน ไม่มีผลกับคำตอบ
+ */
+export function startOfDayIn(date: Date, timeZone: string): Date {
+    const { minuteOfDay } = localDayAndMinute(date, timeZone);
+
+    const atMinute = new Date(date.getTime());
+    atMinute.setUTCSeconds(0, 0);
+
+    return new Date(atMinute.getTime() - minuteOfDay * 60_000);
+}

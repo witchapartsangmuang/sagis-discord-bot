@@ -27,6 +27,75 @@ export default function SettingsPage() {
     const [saving, setSaving] = useState(false);
     const [saved, setSaved] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [busy, setBusy] = useState(false);
+    const [importResult, setImportResult] = useState<string | null>(null);
+
+    /**
+     * ดาวน์โหลดไฟล์ตั้งค่า
+     *
+     * ดึงด้วย `apiFetch` แล้วสร้าง blob เอง ไม่ใช่ `<a href>` ชี้ไป API ตรง ๆ
+     * เพราะ Dashboard กับ API อยู่คนละ origin การ navigate ไปที่ API ฝากผลไว้กับ
+     * SameSite ของ cookie ทั้งหมด และถ้าล้มผู้ใช้จะเจอหน้า JSON เปล่า ๆ แทนข้อความ
+     */
+    const exportConfig = () => {
+        setBusy(true);
+        setError(null);
+
+        apiFetch<unknown>(`/api/guilds/${guildId}/config/export`)
+            .then((payload) => {
+                const blob = new Blob([JSON.stringify(payload, null, 2)], {
+                    type: "application/json",
+                });
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement("a");
+
+                link.href = url;
+                link.download = `sagis-config-${guildId}.json`;
+                link.click();
+                URL.revokeObjectURL(url);
+            })
+            .catch((caught: unknown) => {
+                setError(caught instanceof ApiError ? caught.message : "Export failed");
+            })
+            .finally(() => setBusy(false));
+    };
+
+    const importConfig = async (file: File) => {
+        setBusy(true);
+        setError(null);
+        setImportResult(null);
+
+        try {
+            // อ่านและ parse ในเบราว์เซอร์ก่อน เพื่อให้ไฟล์ที่ไม่ใช่ JSON ตอบทันทีโดยไม่ต้องยิง API
+            const parsed: unknown = JSON.parse(await file.text());
+
+            const result = await apiFetch<{
+                applied: { settings: boolean; rules: number; schedules: number; exemptions: number };
+            }>(`/api/guilds/${guildId}/config/import`, {
+                method: "POST",
+                body: JSON.stringify(parsed),
+            });
+
+            const { applied } = result;
+
+            setImportResult(
+                `Restored ${applied.rules} rules, ${applied.schedules} schedules, ` +
+                    `${applied.exemptions} exemptions`,
+            );
+            settings.reload();
+        } catch (caught: unknown) {
+            setError(
+                caught instanceof ApiError
+                    ? caught.message
+                    : caught instanceof SyntaxError
+                        ? "That file is not valid JSON"
+                        : "Restore failed",
+            );
+        } finally {
+            setBusy(false);
+        }
+    };
+
 
     /**
      * ยึดค่าจาก server จนกว่าผู้ใช้จะแก้ แทนการ copy ลง state ผ่าน effect
@@ -52,6 +121,7 @@ export default function SettingsPage() {
             method: "PATCH",
             body: JSON.stringify({
                 notificationChannelId: draft.notificationChannelId,
+                modLogChannelId: draft.modLogChannelId,
                 timezone: draft.timezone,
                 warningEnabled: draft.warningEnabled,
                 dmNotificationsEnabled: draft.dmNotificationsEnabled,
@@ -82,6 +152,18 @@ export default function SettingsPage() {
                             channels={channels}
                             emptyLabel="— Notifications off —"
                             onChange={(value) => setEdits({ ...draft, notificationChannelId: value })}
+                        />
+                    </Field>
+
+                    <Field
+                        label="Moderator log channel"
+                        hint="Every lock, release and appeal is posted here for the whole team to see"
+                    >
+                        <ChannelSelect
+                            value={draft.modLogChannelId}
+                            channels={channels}
+                            emptyLabel="— No moderator log —"
+                            onChange={(value) => setEdits({ ...draft, modLogChannelId: value })}
                         />
                     </Field>
 
@@ -125,11 +207,50 @@ export default function SettingsPage() {
                 </div>
             </Card>
 
+            <Card
+                title="Backup & restore"
+                description="Rules, schedules, exemptions and the portable settings — never API keys or member history"
+            >
+                <div className="flex flex-wrap items-center gap-3">
+                    <Button variant="secondary" onClick={exportConfig} disabled={busy}>
+                        Download JSON
+                    </Button>
+
+                    {/*
+                        input ซ่อนไว้แล้วให้ปุ่มเป็นตัวเปิด เพราะ <input type="file"> เปลี่ยนหน้าตา
+                        ตามเบราว์เซอร์และเข้ากับปุ่มอื่นบนหน้านี้ไม่ได้เลย
+                    */}
+                    <label className="inline-flex h-8 cursor-pointer items-center rounded-md border border-line px-3 text-sm font-medium transition hover:bg-line/40 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent-strong">
+                        Restore from file
+                        <input
+                            type="file"
+                            accept="application/json,.json"
+                            className="hidden"
+                            disabled={busy}
+                            onChange={(event) => {
+                                const file = event.target.files?.[0];
+                                // ล้างค่าเพื่อให้เลือกไฟล์เดิมซ้ำแล้วยัง trigger onChange อีกครั้ง
+                                event.target.value = "";
+                                if (file) void importConfig(file);
+                            }}
+                        />
+                    </label>
+
+                    {importResult && <span className="text-sm text-success">{importResult}</span>}
+                </div>
+
+                <p className="mt-3 text-xs text-muted">
+                    Restoring merges into what is already here: a rule for the same channel is
+                    overwritten, everything else is added. Nothing is ever deleted, so an old file
+                    cannot wipe work you have done since.
+                </p>
+            </Card>
+
             {error && <ErrorBox message={error} />}
 
             <div className="flex items-center gap-3">
-                <Button onClick={save} disabled={saving}>
-                    {saving ? "Saving…" : "Save"}
+                <Button onClick={save} loading={saving}>
+                    Save
                 </Button>
                 {saved && (
                     <span className="text-sm text-success">Saved</span>
