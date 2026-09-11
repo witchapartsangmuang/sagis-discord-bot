@@ -1,0 +1,131 @@
+# Render Blueprint — https://render.com/docs/blueprint-spec
+#
+# วิธีใช้: Render Dashboard -> New -> Blueprint -> เลือก repo นี้
+# Render จะอ่านไฟล์นี้แล้วสร้าง service ให้ทั้งหมด แล้วถามค่า env ที่ตั้ง
+# `sync: false` ไว้ทีละตัว
+#
+# ค่าที่ต้องกรอกเองมี 6 ตัว: DATABASE_URL, DISCORD_BOT_TOKEN,
+# DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET, DASHBOARD_ORIGIN,
+# DISCORD_OAUTH_REDIRECT_URI (สองตัวหลังต้องรู้ URL ของ Dashboard ก่อน)
+#
+# รายละเอียดทั้งหมดและลำดับขั้นตอนอยู่ใน DEPLOY_RENDER.md
+
+services:
+    # ----------------------------------------------------------------
+    # API + Bot
+    #
+    # อยู่ service เดียวกันเพราะช่องสั่งงานคิวเพลงคุยกันผ่าน loopback
+    # (เหตุผลเต็มอยู่ในหัวคอมเมนต์ของ backend/Dockerfile)
+    #
+    # **ห้ามใช้ plan: free** — free service ถูกพักหลังไม่มีคำขอ 15 นาที
+    # ซึ่งแปลว่า bot หลุดจาก Discord และกฎ voice หยุดบังคับใช้
+    # ----------------------------------------------------------------
+    - type: web
+      name: sagis-backend
+      runtime: docker
+      plan: starter
+      region: singapore
+      dockerfilePath: ./backend/Dockerfile
+      dockerContext: ./backend
+      healthCheckPath: /health
+      # รัน migration ก่อนสลับไป version ใหม่ — ใช้ `migrate deploy` เท่านั้น
+      # `migrate dev` จะขอ reset ฐานข้อมูล (กฎบังคับ 3 ใน AGENTS.md)
+      preDeployCommand: bunx prisma migrate deploy
+      envVars:
+          - key: NODE_ENV
+            value: production
+          - key: LOG_LEVEL
+            value: info
+
+          # --- ต้องกรอกเอง ---
+          - key: DATABASE_URL
+            sync: false
+          - key: DIRECT_URL
+            sync: false
+          - key: DISCORD_BOT_TOKEN
+            sync: false
+          - key: DISCORD_CLIENT_ID
+            sync: false
+          - key: DISCORD_CLIENT_SECRET
+            sync: false
+
+          # URL ของ Dashboard — ต้องตรงเป๊ะ ใช้ทั้งคุม CORS และ redirect หลัง login
+          - key: DASHBOARD_ORIGIN
+            sync: false
+          # ต้องลงทะเบียนค่าเดียวกันนี้ใน Discord Developer Portal ด้วย
+          # ชี้มาที่โดเมนของ **Dashboard** ไม่ใช่ของ backend เพราะคำขอวิ่งผ่าน proxy
+          - key: DISCORD_OAUTH_REDIRECT_URI
+            sync: false
+
+          # --- ความลับที่ให้ Render สุ่มให้ ---
+          # generateValue สุ่มครั้งเดียวตอนสร้าง service แล้วคงที่ตลอด
+          - key: SESSION_SECRET
+            generateValue: true
+          # ถ้าเคยเก็บ API key ของ AI ไว้ใน DB มาก่อน **ห้ามให้สุ่มใหม่**
+          # ต้องใส่ค่าเดิม ไม่งั้นถอดรหัสของเก่าไม่ออก
+          - key: SECRET_ENCRYPTION_KEY
+            generateValue: true
+
+          # --- คิวงานปลดล็อก ---
+          # ไม่ตั้ง REDIS_URL ก็ได้ ระบบจะใช้ตัวจับเวลาในตัวแทน
+          # แต่พอมี instance เดียวและ Render รีสตาร์ตบ่อย การมี Redis
+          # ทำให้งานปลดล็อกที่ค้างอยู่ไม่หายไปกับ process ที่ตายไป
+          - key: REDIS_URL
+            fromService:
+                type: redis
+                name: sagis-redis
+                property: connectionString
+
+          # --- AI (เปิดทีหลังได้) ---
+          - key: AI_ENABLED
+            value: "false"
+          - key: OPENAI_API_KEY
+            sync: false
+          - key: OPENAI_MODEL
+            sync: false
+          - key: TAVILY_API_KEY
+            sync: false
+
+          # --- เพลง ---
+          # พาธของ yt-dlp/ffmpeg/deno ฝังไว้ใน Dockerfile แล้ว ไม่ต้องตั้งที่นี่
+          - key: MUSIC_ENABLED
+            value: "true"
+          - key: MUSIC_CONTROL_TOKEN
+            generateValue: true
+
+    # ----------------------------------------------------------------
+    # Dashboard
+    # ----------------------------------------------------------------
+    - type: web
+      name: sagis-web
+      runtime: docker
+      plan: starter
+      region: singapore
+      dockerfilePath: ./frontend/Dockerfile
+      dockerContext: ./frontend
+      envVars:
+          - key: NODE_ENV
+            value: production
+          # URL สาธารณะของ sagis-backend เช่น https://sagis-backend.onrender.com
+          # กรอกหลังจาก backend ขึ้นแล้ว (รอบแรก deploy จะยังไม่มี URL ให้)
+          - key: API_PROXY_TARGET
+            sync: false
+
+    # ----------------------------------------------------------------
+    # Redis สำหรับคิวปลดล็อก (BullMQ)
+    #
+    # ไม่จำเป็นต้องมี — ถ้าลบบล็อกนี้ ต้องลบ `REDIS_URL` ที่ผูก `fromService`
+    # ไว้ข้างบนด้วย แล้วระบบจะกลับไปใช้ตัวจับเวลาในตัว (in-process)
+    #
+    # `ipAllowList: []` แปลว่ารับเฉพาะการเชื่อมต่อภายใน Render เท่านั้น
+    # ห้ามเปิดสู่อินเทอร์เน็ต เพราะคิวนี้ถือคำสั่งแก้ permission
+    #
+    # `noeviction` สำคัญ — ถ้าปล่อยให้ Redis ทิ้งคีย์ตอนความจำเต็ม
+    # งานปลดล็อกจะหายเงียบ ๆ แล้วสมาชิกจะติดค้างอยู่ในสถานะถูกระงับตลอดไป
+    # ----------------------------------------------------------------
+    - type: redis
+      name: sagis-redis
+      plan: free
+      region: singapore
+      ipAllowList: []
+      maxmemoryPolicy: noeviction

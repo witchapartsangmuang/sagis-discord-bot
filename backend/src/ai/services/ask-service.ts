@@ -47,6 +47,19 @@ export type AskResult =
              * ก็จะเป็นตารางที่ไม่มีใครเขียนลงไปได้เลย
              */
             requestLogId: string | null;
+            /**
+             * โมเดลขอให้ค้นเว็บก่อนตอบจริง
+             *
+             * ส่งออกมาให้ผู้เรียกตัดสินใจ แทนที่จะเรียก `askWeb()` ต่อเองในนี้
+             * เพราะสองฟังก์ชันคืนคนละ type และการซ้อนกันจะทำให้ทางออกของ
+             * `askAi()` กลายเป็นสองแบบที่ผู้เรียกต้องแยกอยู่ดี — ให้ handler
+             * เป็นคนคุมลำดับชัด ๆ อ่านง่ายกว่า
+             *
+             * `answer` ที่มากับผลนี้เป็นคำตอบชั่วคราวที่ยังใช้ได้ ถ้าค้นเว็บ
+             * ไม่ได้ (ไม่มี key, ชนเพดาน) ก็ยังมีอะไรให้แสดงแทนการล้มทั้งคำขอ
+             */
+            needsWeb: boolean;
+            webQuery: string;
         }
     | { ok: false; reason: string; blockers?: string[] };
 
@@ -298,6 +311,8 @@ export async function askAi(input: {
         model: config.model,
         latencyMs,
         requestLogId,
+        needsWeb: parsed.data.needsWeb,
+        webQuery: parsed.data.webQuery.trim(),
     };
 }
 
@@ -357,6 +372,14 @@ export async function askWeb(input: {
     channelNames: Map<string, string>;
     roleNames: Map<string, string>;
     includeServerFacts: boolean;
+    /**
+     * คำค้นที่จะส่งให้ Tavily — ไม่ระบุ = ใช้คำถามทั้งประโยค
+     *
+     * แยกจาก `question` เพราะคำถามที่มนุษย์พิมพ์มักมีบริบทที่ทำให้ผลค้นแย่ลง
+     * ("ช่วยสรุปหน่อยว่า X คืออะไร" ค้นได้ผลแย่กว่า "X") ตอนที่โมเดลเป็นคน
+     * ตัดสินใจว่าต้องค้น มันจะเสนอคำค้นที่แคบกว่ามาให้ด้วย
+     */
+    searchQuery?: string;
 }): Promise<AskWebResult> {
     if (!env.TAVILY_API_KEY) {
         return {
@@ -441,7 +464,7 @@ export async function askWeb(input: {
     const startedAt = Date.now();
 
     const search = await searchTavily({
-        query: input.question,
+        query: input.searchQuery?.trim() || input.question,
         maxResults: WEB_MAX_RESULTS,
         excerptChars: WEB_EXCERPT_CHARS,
         timeoutMs: config.timeoutMs,

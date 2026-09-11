@@ -6,7 +6,7 @@ import { z } from 'zod';
  *
  * ขึ้นเวอร์ชันทุกครั้งที่แก้รูปร่างของ output ไม่ใช่แค่ตอนแก้ field
  */
-export const ASK_SCHEMA_VERSION = 'ask.v1';
+export const ASK_SCHEMA_VERSION = 'ask.v2';
 
 /**
  * AC-AI-05 — ตรวจด้วย zod อีกชั้นหลังได้ผลลัพธ์
@@ -28,6 +28,16 @@ export const askAnswerSchema = z.object({
     /** false = ข้อมูลไม่พอจะตอบ ต้องแสดงตามนั้นไม่ใช่กลบด้วยคำตอบมั่ว (FR-AI-11) */
     confident: z.boolean(),
     limitations: z.string().max(500),
+    /**
+     * โมเดลบอกเองว่าคำถามนี้ต้องการข้อมูลภายนอกที่ตัวเองไม่มี
+     *
+     * แยกการ "ตัดสินใจว่าต้องค้นไหม" ออกมาเป็นผลลัพธ์ที่ตรวจได้ แทนที่จะเดา
+     * จาก keyword ฝั่งเรา — heuristic แบบนั้นพลาดกับคำถามที่ไม่ได้เขียนตามคาด
+     * และเราเคยเจอผลของการเดาแบบนั้นมาแล้วในเรื่อง grace period
+     */
+    needsWeb: z.boolean(),
+    /** คำค้นที่โมเดลอยากใช้ — ว่างเมื่อ needsWeb=false */
+    webQuery: z.string().max(200),
 });
 
 export type AskAnswer = z.infer<typeof askAnswerSchema>;
@@ -43,11 +53,20 @@ export type AskAnswer = z.infer<typeof askAnswerSchema>;
 export const askJsonSchema = {
     type: 'object',
     additionalProperties: false,
-    required: ['answer', 'citedRecordIds', 'confident', 'limitations'],
+    required: [
+        'answer',
+        'citedRecordIds',
+        'confident',
+        'limitations',
+        'needsWeb',
+        'webQuery',
+    ],
     properties: {
         answer: { type: 'string' },
         citedRecordIds: { type: 'array', items: { type: 'string' } },
         confident: { type: 'boolean' },
         limitations: { type: 'string' },
+        needsWeb: { type: 'boolean' },
+        webQuery: { type: 'string' },
     },
 } as const;

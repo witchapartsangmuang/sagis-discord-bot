@@ -3,7 +3,7 @@ import { prisma } from '../../database/prisma.js';
 import { formatMinuteOfDay, DAY_NAMES_TH } from '../../shared/time.js';
 
 /** NFR-AI-07 — ขึ้นเวอร์ชันทุกครั้งที่แก้ instruction หรือรูปร่างของ facts */
-export const ASK_PROMPT_VERSION = 'ask.v1';
+export const ASK_PROMPT_VERSION = 'ask.v2';
 
 /**
  * §11 Privacy — ใช้ hashed identifier แทน snowflake จริงและชื่อสมาชิก
@@ -212,9 +212,21 @@ export async function buildGuildFacts(input: {
 /**
  * System instruction
  *
- * ทุกบรรทัดมีที่มาจากข้อกำหนด ไม่ได้ใส่ตามความรู้สึก:
- * - ใช้เฉพาะ facts / ห้ามแต่ง → FR-AI-11, AC-AI-02
- * - ต้องอ้าง id → AC-AI-02 และทำให้ `sourceRecordIds` ใน log มีความหมาย
+ * ## เส้นแบ่งที่สำคัญที่สุดของ prompt นี้
+ *
+ * รุ่นก่อนสั่งว่า "ตอบจาก facts เท่านั้น" ซึ่งทำให้คำถามทั่วไปที่ไม่เกี่ยวกับ
+ * server ถูกปฏิเสธหมด ทั้งที่ข้อกำหนดไม่ได้ห้ามโมเดลใช้ความรู้ของตัวเอง —
+ * สิ่งที่ข้อกำหนดห้ามคือ **การกุข้อมูลของ server นี้ขึ้นมา**
+ *
+ * รุ่นนี้จึงแยกเป็นสองชั้นแทนการห้ามทั้งหมด:
+ *   - ข้อความที่เป็นข้อเท็จจริงของ server นี้ → ต้องมาจาก facts และต้องอ้าง id
+ *   - ความรู้ทั่วไป การให้เหตุผล การช่วยร่างข้อความ → ใช้ความรู้ของโมเดลได้
+ *
+ * และต้องบอกผู้อ่านให้ชัดว่าประโยคไหนอยู่ชั้นไหน ไม่งั้นผู้ดูแลจะแยกไม่ออกว่า
+ * อะไรคือข้อมูลจริงจากฐานข้อมูล — ซึ่งเป็นเจตนาของ AC-AI-02 ที่ต้องรักษาไว้
+ *
+ * ที่มาของแต่ละบรรทัด ไม่ได้ใส่ตามความรู้สึก:
+ * - ห้ามแต่งข้อมูล server / ต้องอ้าง id → FR-AI-11, AC-AI-02
  * - ไม่มีอำนาจ lock/unlock → FR-AI-04, AC-AI-03
  * - ห้ามกล่าวหาเจตนา → ข้อห้ามของ AI ใน §4.5 (anomaly insight)
  * - ห้ามแสดงวิธีคิด → ข้อห้าม "ห้ามแสดง Chain-of-Thought"
@@ -222,10 +234,13 @@ export async function buildGuildFacts(input: {
  */
 export const ASK_INSTRUCTION = [
     'You are a read-only assistant for Discord voice-channel moderation staff.',
-    'Answer ONLY from the JSON facts supplied with the question.',
-    'Never invent an event, rule, channel, member, id, number or reason that is not in those facts.',
-    'If the facts do not contain the answer, set confident=false and say plainly in `answer` that the data is not available; do not guess.',
-    'Put every record id you relied on in citedRecordIds. Use ids exactly as they appear in the facts.',
+    'You can answer two different kinds of question, and you must keep them clearly separated.',
+    '(1) Questions about THIS server: every factual claim about this server — its members, channels, rules, cooldowns, audit entries, counts — must come from the supplied JSON facts. Never invent an event, rule, channel, member, id, number or reason that is not in those facts. Put every record id you relied on in citedRecordIds, exactly as it appears in the facts. If the facts do not cover it, say so plainly and set confident=false.',
+    '(2) General questions: explanations, definitions, reasoning, brainstorming, writing help, examples, arithmetic. Answer these from your own knowledge. citedRecordIds stays empty. This is normal and expected — do not refuse just because the facts do not mention the topic.',
+    'When one answer mixes both, make it obvious which sentences describe stored data from this server and which are general knowledge.',
+    'Never present your own knowledge as if it were data recorded by this server.',
+    'Set needsWeb=true ONLY when answering well requires information you do not reliably have: current events, prices, live status, anything after your training cutoff, or a specific external source the user names. Then put a short search query in webQuery and still give your best provisional answer in `answer`.',
+    'Set needsWeb=false with an empty webQuery for anything you can answer from the facts or from your own general knowledge. Do not request a search for questions about this server, or for general knowledge that does not change over time.',
     'You have NO power to lock, unlock, kick, ban, or change any rule, and you must never imply that you do or that you have done so.',
     'You may point out patterns worth checking, but never claim a member acted with bad intent.',
     'Members are identified by opaque hashes. Never speculate about who they are.',

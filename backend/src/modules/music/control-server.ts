@@ -27,6 +27,7 @@ import {
     snapshot,
     stop,
 } from './player.js';
+import { AlertKind, raiseAlert } from '../monitoring/alert-service.js';
 import { MAX_VOLUME_PERCENT, resolveInput } from './resolver.js';
 
 const log = logger.child({ component: 'music-control' });
@@ -288,7 +289,39 @@ export async function startMusicControlServer(): Promise<ControlServerHandle | n
         return reply.code(500).send({ error: 'internal_error' });
     });
 
-    await app.listen({ host: CONTROL_HOST, port: env.MUSIC_CONTROL_PORT });
+    /**
+     * เปิด port ไม่ได้ต้องไม่ทำให้ bot ตาย
+     *
+     * ช่องนี้เป็นของหน้าจัดการคิวบน Dashboard เท่านั้น — `/play` ใน Discord
+     * และระบบบังคับใช้กฎ voice ไม่ได้พึ่งมันเลย ถ้าปล่อยให้ throw ขึ้นไป
+     * `startBot()` จะล้มทั้งตัวและ **การบังคับใช้กฎหยุดทำงาน** เพราะฟีเจอร์เสริม
+     * ตัวเดียว ซึ่งเป็นความผิดพลาดแบบเดียวกับการทำให้ `OPENAI_API_KEY` เป็น required
+     *
+     * เคสที่เจอจริง: รัน bot ซ้อนสองตัว ตัวที่สองตายด้วย EADDRINUSE ทั้งที่
+     * gateway, rule engine และ job runner ขึ้นครบแล้ว
+     */
+    try {
+        await app.listen({ host: CONTROL_HOST, port: env.MUSIC_CONTROL_PORT });
+    } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+
+        log.error(
+            { err: error, host: CONTROL_HOST, port: env.MUSIC_CONTROL_PORT },
+            'music control server failed to listen — dashboard queue page disabled, bot continues',
+        );
+
+        await raiseAlert({
+            kind: AlertKind.MusicControlUnavailable,
+            severity: 'WARNING',
+            message:
+                `เปิดช่องสั่งงานคิวเพลงที่ port ${env.MUSIC_CONTROL_PORT} ไม่ได้ — ` +
+                'หน้าจัดการคิวบน Dashboard ใช้ไม่ได้ แต่ /play และระบบ voice guard ทำงานปกติ',
+            detail: message,
+        });
+
+        await app.close().catch(() => undefined);
+        return null;
+    }
 
     log.info({ host: CONTROL_HOST, port: env.MUSIC_CONTROL_PORT }, 'music control server listening');
 

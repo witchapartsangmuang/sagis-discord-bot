@@ -12,6 +12,8 @@ export const AlertKind = {
     GatewayReconnected: 'GATEWAY_RECONNECTED',
     UnlockRetryExhausted: 'UNLOCK_RETRY_EXHAUSTED',
     ReconciliationDrift: 'RECONCILIATION_DRIFT',
+    /** ช่องสั่งงานคิวเพลงเปิดไม่ได้ — bot ยังทำงานปกติ แค่หน้าจัดการคิวใช้ไม่ได้ */
+    MusicControlUnavailable: 'MUSIC_CONTROL_UNAVAILABLE',
 } as const;
 
 export type AlertKindValue = (typeof AlertKind)[keyof typeof AlertKind];

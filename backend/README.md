@@ -67,12 +67,12 @@ env มาจาก `.env` ที่ Bun โหลดจาก cwd ให้เ�
 
 ดูโครงสร้างเต็มและกฎการดูแลที่ `../PROJECT_STRUCTURE.md`
 
-## สถานะปัจจุบัน — Phase 1–4B เสร็จ
+## สถานะปัจจุบัน
 
 **Phase 1 — Core Voice Guard**
 
 - แยกเหตุการณ์ JOIN / LEAVE / MOVE / STATE_CHANGE — mute/unmute ไม่ถูกนับ (BR-01)
-- นับ leave แบบ sliding window แยกตาม `guildId + channelId + userId`
+- นับแบบ sliding window แยกตาม `guildId + channelId + userId`
 - ยกเว้น bot, exempt user และ exempt role (FR-BOT-07)
 - Rule engine แบบ deterministic ตามสูตร `recentLeaveCount > allowedLeaveCount` (BR-02)
 - เก็บสถานะ Connect เดิมเป็น `ALLOW` / `DENY` / `INHERIT` ก่อน lock (AC-07)
@@ -83,28 +83,29 @@ env มาจาก `.env` ที่ Bun โหลดจาก cwd ให้เ�
 **Phase 2 — Reliability และความยุติธรรม**
 
 - กัน duplicate event จาก gateway resume ด้วย transition tuple + sessionId
-- Grace period — กลับเข้าห้องเดิมทันเวลาถือว่าเน็ตหลุด ไม่นับเป็นการออก
-- ไม่นับเมื่อ moderator ย้ายหรือตัดสมาชิกออก (อ่านจาก Discord audit log)
+- ไม่นับเมื่อ moderator ย้าย/ตัดสมาชิกออก หรือเมื่อ bot เป็นผู้ย้ายเอง
 - Retry แบบ exponential backoff ทั้ง lock และ unlock พร้อมเพดานจำนวนครั้ง
 - Reconciliation ตอน boot — ปิดแถวที่ channel หาย, ปลดที่หมดอายุ, ตั้ง Deny กลับที่ override หายไป
 - Progressive warning ก่อนถึงเกณฑ์ 1 ครั้ง (DM หรือ notification channel)
 - SystemAlert เมื่อ bot ขาด permission, gateway หลุด, unlock ล้มเหลว
 - BullMQ เมื่อตั้ง `REDIS_URL` และ fallback เป็น in-process scheduler เมื่อไม่ตั้ง (DEC-06)
-- Retention job ลบ leave event เกินอายุ (DEC-05)
+- Retention job ลบข้อมูลเกินอายุ (DEC-05)
+
+**ไม่มีช่วงผ่อนผัน (grace period) แล้ว** — เคยยกให้เมื่อกลับเข้าห้องภายในไม่กี่วินาที
+แต่ระบบแยก "เน็ตหลุด" ออกจาก "กดออกเอง" ไม่ได้จริง ทั้งสองกรณีส่งสัญญาณเหมือนกันเป๊ะ
+การยกให้จึงกลายเป็นช่องหลบกฎ ตอนนี้ทุกครั้งที่ออกถูกตัดสินทันที
 
 **Phase 3 — API และ Dashboard**
 
 - Discord OAuth2 login (scope `identify` เท่านั้น) + session แบบ opaque id
 - ตรวจสิทธิ์ Manage Guild จาก Discord ด้วย bot token ทุก request (FR-AUTH-01/02)
 - Rule CRUD พร้อม version และ Rule Change History
-- Exempt user/role management
-- Active cooldown list + evidence + manual unlock พร้อมเหตุผลบังคับกรอก (AC-06)
-- Audit log พร้อมตัวกรองและ cursor pagination
-- Stats, alert list และ configuration export
+- Exempt user/role management · Active cooldown + evidence + manual unlock (AC-06)
+- Audit log พร้อมตัวกรองและ cursor pagination · Stats · Alert · Config export/import
 
 **Phase 4A — Member Self-service**
 
-- Slash command `/status`, `/voice-rules`, `/my-voice-history`, `/appeal` — ตอบแบบ ephemeral ทุกคำสั่ง
+- Slash command `/status`, `/voice-rules`, `/my-voice-history`, `/appeal` — ephemeral ทุกคำสั่ง
 - ทุกคำสั่งใช้ `interaction.user.id` เป็นเป้าหมายเสมอ ไม่มีคำสั่งใดรับ user คนอื่นเป็น option
 - DM แจ้งตอนถูกระงับและตอนถูกปลด (DEC-04)
 
@@ -115,58 +116,146 @@ env มาจาก `.env` ที่ Bun โหลดจาก cwd ให้เ�
 - Scheduled Rules ทับค่ากฎตามวันและเวลา รองรับช่วงข้ามคืน
 - Progressive Cooldown ไล่ขั้นพร้อมเพดานและ reset policy
 
-**Phase 5 — เตรียมโครงไว้แล้ว ยังไม่เรียก OpenAI**
+**Phase 4C — Voice Operations**
 
-- env 13 ตัวแบบ **fail closed** — `AI_ENABLED=false`, งบเป็น `0` (= ห้ามใช้ ไม่ใช่ไม่จำกัด),
-    `OPENAI_MODEL` ไม่มี default เพราะ DEC-AI-06 ต้องเลือกจากผลทดสอบเอง
-- `OPENAI_API_KEY` เป็น optional โดยเจตนา — FR-AI-05 กำหนดว่า rule engine ต้องทำงานได้
-    แม้ AI ล่มหรือยังไม่ตั้งค่า ถ้าตั้งเป็น required แล้วลืมใส่ bot จะ boot ไม่ขึ้นทั้งตัว
+- Temporary voice channel (`TempVoiceChannel`) — bot เป็นเจ้าของจึงรู้แน่ว่าลบได้เมื่อว่าง
+- Voice session tracking (`VoiceSession`) — **ไม่บันทึกเสียงสนทนา** retention แยกของตัวเอง
+- รายงานการใช้ห้องและการบังคับใช้กฎ พร้อม export CSV
+
+**Phase 5 — AI Assistant (read-only)**
+
+- Slash command `/ai` และ `/why` · endpoint `usage`, `models`, `prompts`, `credentials`
+- API key เก็บ **ต่อ guild** เป็น ciphertext ในฐานข้อมูล ไม่ใช่ตัวแปร env
+  (`SECRET_ENCRYPTION_KEY` เป็นกุญแจถอด — เปลี่ยนแล้ว key ของทุก guild ถอดไม่ออก)
 - flag 2 ชั้นตาม FR-AI-14 — ระดับระบบ (`AI_ENABLED`) และระดับ server (`aiEnabled`)
-- `AIRequestLog` + `AIFeedback` พร้อม retention แยกจาก voice event (หัวข้อ 11)
-- `GET /ai/usage` บอกว่าเหลือต้องตั้งอะไร แทนที่จะขึ้นแค่ว่า AI ใช้ไม่ได้
+- งบและ rate limit ตรวจ **ก่อน** เรียกโมเดล · `AIRequestLog` + `AIFeedback` retention แยก
+- Structured output ผ่าน zod อีกชั้น และตรวจว่า id ที่อ้างมีจริง (AC-AI-02, AC-AI-05)
+- ข้อมูลสมาชิกส่งออกเป็น hash โมเดลไม่เห็น snowflake จริง (§11)
+
+**`/ai` ตอบได้ 3 แบบ** — prompt แยกสองชั้น: ข้อเท็จจริงของ server ต้องมาจาก facts
+และต้องอ้าง id ส่วนความรู้ทั่วไปตอบจากตัวโมเดลได้ และต้องบอกให้ชัดว่าประโยคไหนอยู่ชั้นไหน
+โมเดลเป็นคนตัดสินเองว่าต้องค้นเว็บไหม (`needsWeb` ใน schema) ไม่ใช่เดาจาก keyword
+ฝั่งเรา · `web:true` = บังคับค้น ข้ามการตัดสินใจนั้นไป
+
+**Phase 7 — Music**
+
+- เล่นเสียงจาก YouTube ผ่าน `yt-dlp` + `ffmpeg` · คิวอยู่ใน memory ของ process bot
+- Dashboard คุมคิวผ่าน `MUSIC_CONTROL_TOKEN` เพราะ API เป็นคนละ process กับ bot
+
+**ยังไม่มี:** Phase 6 (Analytics ขั้นสูง, rule recommendation ที่ต้อง human confirm),
+Phase 7 ของ requirements (multi-server commercial platform) และ **ชุดทดสอบอัตโนมัติ**
 
 **ห้ามมี env ของ AI ที่เป็น `NEXT_PUBLIC_*`** — FR-AI-01 และ AC-AI-06 ห้าม key
 ปรากฏใน browser bundle, network response, client log, audit log หรือ prompt
 แม้แต่ชื่อ model ก็ต้องให้ frontend ถามผ่าน API (NFR-AI-06)
 
-ยังไม่มี: temporary channel, queue, AFK handling, รายงาน CSV (Phase 4C),
-endpoint ที่เรียก OpenAI จริง (Phase 5), Analytics (Phase 6)
+## Slash Commands
 
-**Decision ที่ยังบล็อก Phase 5:** DEC-AI-01 ถึง DEC-AI-07 ยัง Pending ทั้งหมด
-ตัวที่ต้องตัดสินก่อนเขียนโค้ดคือ DEC-AI-05 (งบต่อเดือน) และ DEC-AI-06 (model หลัก/สำรอง)
+25 คำสั่ง ลงทะเบียนจาก `src/bot/commands/index.ts` — ทุกคำสั่งตอบแบบ ephemeral
+ยกเว้นคำสั่งเพลงที่ต้องให้คนในห้องเห็นร่วมกัน
+
+**สมาชิก** (`member-commands.ts`) — ใช้ `interaction.user.id` เป็นเป้าหมายเสมอ
+ไม่มีคำสั่งใดรับ user คนอื่นเป็น option จึงไม่มีทางดูข้อมูลของคนอื่น
+
+| คำสั่ง | ทำอะไร |
+|---|---|
+| `/status` | จำนวนครั้งที่ออกและสถานะการระงับของตัวเอง |
+| `/voice-rules` | กฎที่ใช้กับห้อง รวมช่วงเวลาพิเศษที่ทับอยู่ |
+| `/my-voice-history` | ประวัติเข้า–ออกของตัวเอง พร้อมเหตุผลที่บางครั้งไม่ถูกนับ |
+| `/appeal` | ยื่นคำร้องขอปลดระงับ — **ไม่ปลดล็อกเอง** ต้องมีผู้ดูแลอนุมัติ |
+
+**ผู้ดูแล** (`moderator-commands.ts`) — ประกาศ `setDefaultMemberPermissions(ManageGuild)`
+เพื่อซ่อนจากสมาชิก และเช็คสิทธิ์ใน handler อีกชั้น เพราะค่า default นั้นผู้ดูแล server
+ปรับทับได้จากหน้า Integrations การซ่อนปุ่มไม่ใช่การควบคุมสิทธิ์
+
+| คำสั่ง | ทำอะไร |
+|---|---|
+| `/voice-status` | สถานะของสมาชิกคนใดคนหนึ่งในห้องที่ระบุ |
+| `/voice-unlock` | ปลดระงับก่อนกำหนด — บังคับกรอกเหตุผล ลง Audit Log |
+| `/appeals` | รายการคำร้องตามสถานะ |
+| `/appeal-review` | อนุมัติหรือปฏิเสธคำร้อง (AC-06) |
+
+**AI** (`ai-commands.ts`)
+
+| คำสั่ง | ทำอะไร |
+|---|---|
+| `/ai` | ถามอิสระ — option `model` (autocomplete ตามที่ guild อนุญาต) และ `web` (บังคับค้นเว็บ) |
+| `/why` | อธิบายว่าทำไมถูกระงับ โดยอ้าง event id และ rule version จริง (FR-AI-07, AC-AI-02) |
+
+**เพลง** (`music-commands.ts`) — Phase 7
+
+| คำสั่ง | ทำอะไร |
+|---|---|
+| `/play` | เพิ่มเพลงเข้าคิวและเริ่มเล่น |
+| `/queue`, `/nowplaying` | ดูคิวและเพลงที่กำลังเล่น |
+| `/skip`, `/pause`, `/resume`, `/stop` | ควบคุมการเล่น |
+| `/loop`, `/shuffle`, `/seek`, `/volume` | ปรับการเล่น |
+| `/remove`, `/move`, `/clear` | จัดการคิว |
+
+**ปฏิบัติการ**
+
+| คำสั่ง | ทำอะไร |
+|---|---|
+| `/diagnostics` | ตรวจสถานะระบบจากใน Discord — permission, gateway, job runner |
+
+`GET /api/commands` คืนรายการเดียวกันให้ Dashboard ใช้แสดง
 
 ## API Endpoints
 
 | Method | Path | หน้าที่ |
 |---|---|---|
 | `GET` | `/health`, `/ready` | liveness / readiness (readiness เช็ค DB) |
+| `GET` | `/api/commands` | รายการ slash command ที่ลงทะเบียนไว้ |
+| `GET` | `/api/ai/providers` | ผู้ให้บริการ AI ที่ระบบรองรับ (ไม่ผูก guild) |
 | `GET` | `/api/auth/discord/login` | redirect ไป Discord |
 | `GET` | `/api/auth/discord/callback` | **Redirect URI ที่ต้องลงทะเบียนใน Discord Portal** |
 | `POST` | `/api/auth/logout` | เพิกถอน session |
 | `GET` | `/api/auth/me` | ข้อมูลผู้ใช้ที่ login |
 | `GET` | `/api/guilds` | server ที่ผู้ใช้จัดการได้และ bot อยู่ |
 | `GET` | `/api/guilds/:guildId/channels` | voice channel + กฎ + permission health |
+| `GET` | `/api/guilds/:guildId/voice-channels` | voice channel ล้วน สำหรับ dropdown |
+| `GET` | `/api/guilds/:guildId/text-channels` | text channel สำหรับเลือก notification / mod-log / AI |
 | `GET` | `/api/guilds/:guildId/roles` | role list สำหรับเลือก exemption |
-| `GET` | `/api/guilds/:guildId/text-channels` | text channel สำหรับเลือก notification / AI prompt channel |
 | `GET`/`PATCH` | `/api/guilds/:guildId/settings` | ตั้งค่าระดับ server |
 | `GET` | `/api/guilds/:guildId/rules` | กฎทั้งหมด |
 | `PUT` | `/api/guilds/:guildId/rules/:channelId` | แก้กฎ (bump version + history) |
 | `GET` | `/api/guilds/:guildId/rules/history` | Rule Change History |
+| `GET`/`POST` | `/api/guilds/:guildId/schedules` | Scheduled Rules ตามวันเวลา |
+| `DELETE` | `/api/guilds/:guildId/schedules/:id` | ลบช่วงเวลา |
 | `GET`/`POST` | `/api/guilds/:guildId/exemptions` | รายการยกเว้น |
 | `DELETE` | `/api/guilds/:guildId/exemptions/:id` | ลบรายการยกเว้น |
 | `GET` | `/api/guilds/:guildId/cooldowns` | รายการตามสถานะ + เวลาคงเหลือ |
-| `GET` | `/api/guilds/:guildId/cooldowns/:id/evidence` | leave event ที่ใช้ตัดสิน |
+| `GET` | `/api/guilds/:guildId/cooldowns/:id/evidence` | เหตุการณ์ที่ใช้ตัดสิน (รวมแถวที่ไม่ถูกนับ) |
 | `POST` | `/api/guilds/:guildId/cooldowns/:id/release` | manual unlock (ต้องมีเหตุผล) |
-| `GET`/`POST` | `/api/guilds/:guildId/appeals` | คำร้องขอปลดระงับ / พิจารณา |
+| `GET` | `/api/guilds/:guildId/appeals` | คำร้องขอปลดระงับ |
 | `POST` | `/api/guilds/:guildId/appeals/:id/review` | อนุมัติหรือปฏิเสธคำร้อง (AC-06) |
-| `GET`/`POST` | `/api/guilds/:guildId/schedules` | Scheduled Rules ตามวันเวลา |
-| `DELETE` | `/api/guilds/:guildId/schedules/:id` | ลบช่วงเวลา |
 | `GET` | `/api/guilds/:guildId/audit` | audit log + ตัวกรอง |
 | `GET` | `/api/guilds/:guildId/audit/actions` | action ที่มีจริง สำหรับ dropdown |
 | `GET` | `/api/guilds/:guildId/stats` | ตัวเลขสรุป |
 | `GET` | `/api/guilds/:guildId/alerts` | SystemAlert |
-| `GET` | `/api/guilds/:guildId/export` | ส่งออกการตั้งค่าเป็น JSON |
+| `POST` | `/api/guilds/:guildId/alerts/:id/resolve` | ปิด alert ที่จัดการแล้ว |
+| `GET` | `/api/guilds/:guildId/reports/voice` | รายงานการใช้ห้องเสียง (Phase 4C) |
+| `GET` | `/api/guilds/:guildId/reports/voice.csv` | รายงานเดียวกันเป็น CSV |
+| `GET` | `/api/guilds/:guildId/reports/enforcement` | รายงานการบังคับใช้กฎ |
+| `GET` | `/api/guilds/:guildId/export` | ส่งออกการตั้งค่าเป็น JSON (รุ่นเดิม) |
+| `GET` | `/api/guilds/:guildId/config/export` | ส่งออก config ทั้งชุด |
+| `POST` | `/api/guilds/:guildId/config/import` | นำ config กลับเข้าระบบ |
 | `GET` | `/api/guilds/:guildId/ai/usage` | สถานะความพร้อมของ AI + ยอดใช้งบ/token |
+| `GET` | `/api/guilds/:guildId/ai/models` | model ที่ guild นี้เลือกใช้ได้ |
+| `GET` | `/api/guilds/:guildId/ai/prompts` | prompt/schema version ที่ใช้อยู่ (NFR-AI-07) |
+| `PUT`/`DELETE` | `/api/guilds/:guildId/ai/credentials` | ตั้ง/ลบ API key ของ guild (เก็บเป็น ciphertext) |
+| `GET` | `/api/guilds/:guildId/music/state` | สถานะคิวเพลง (Phase 7) |
+| `POST`/`DELETE` | `/api/guilds/:guildId/music/tracks` | เพิ่มเพลง / ล้างคิว |
+| `DELETE` | `/api/guilds/:guildId/music/tracks/:id` | ลบเพลงออกจากคิว |
+| `POST` | `/api/guilds/:guildId/music/tracks/:id/move` | ย้ายลำดับในคิว |
+| `POST` | `/api/guilds/:guildId/music/pause` | หยุดชั่วคราว |
+| `POST` | `/api/guilds/:guildId/music/resume` | เล่นต่อ |
+| `POST` | `/api/guilds/:guildId/music/skip` | ข้ามเพลง |
+| `POST` | `/api/guilds/:guildId/music/stop` | หยุดและล้างคิว |
+| `POST` | `/api/guilds/:guildId/music/seek` | เลื่อนตำแหน่งเล่น |
+| `POST` | `/api/guilds/:guildId/music/volume` | ปรับระดับเสียง |
+| `POST` | `/api/guilds/:guildId/music/loop` | วนซ้ำ |
+| `POST` | `/api/guilds/:guildId/music/shuffle` | สลับลำดับคิว |
 
 ## ทดสอบตาม Acceptance Criteria
 
@@ -187,7 +276,7 @@ COOLDOWN_SWEEP_INTERVAL_SECONDS=5
 | AC-05 | Ctrl+C ระหว่างถูก lock แล้วรัน `bun run dev:bot` ใหม่ | ปลดให้เมื่อครบกำหนด |
 | AC-07 | ก่อน lock ไม่มี override เลย (INHERIT) | หลัง unlock ต้องไม่มี override ค้าง ไม่ใช่กลายเป็น Allow |
 
-ดูสถานะจริงใน DB ด้วย `bun run db:studio` ที่ตาราง `VoiceLeaveEvent`, `VoiceCooldown`, `AuditLog`
+ดูสถานะจริงใน DB ด้วย `bun run db:studio` ที่ตาราง `VoiceActivityEvent`, `VoiceCooldown`, `AuditLog`
 
 **บัญชีที่ใช้ทดสอบต้องไม่มี `Administrator` และต้องไม่ใช่เจ้าของ server** — ทั้งสองกลุ่มข้าม
 channel permission override ได้เสมอตาม BR-04 ระบบจะสร้าง cooldown และตั้ง Deny ให้ถูกต้อง
@@ -196,8 +285,8 @@ channel permission override ได้เสมอตาม BR-04 ระบบจ
 ถ้าอยากได้บัญชีที่เข้า Dashboard ได้และยังถูกบล็อกได้ ให้ role นั้นมีแค่ **Manage Server**
 ไม่ใช่ Administrator
 
-**`LEAVE_GRACE_MAX_FORGIVEN=1`** หมายถึงยกให้ครั้งแรกที่กลับเข้าห้องทันภายใน grace period
-การนับจึงเริ่มจากครั้งที่สอง ตั้งเป็น `0` ถ้าต้องการพฤติกรรมตรงตาม BR-02 เป๊ะ
+**ไม่มีช่วงผ่อนผันแล้ว** — ทุกครั้งที่ออกจากห้องถูกตัดสินทันที การกลับเข้ามาเร็ว
+ไม่ทำให้ครั้งนั้นถูกยกเว้นอีกต่อไป เพราะระบบแยกเน็ตหลุดจากการกดออกเองไม่ได้จริง
 
 ## ตั้งค่า Discord Developer Portal
 

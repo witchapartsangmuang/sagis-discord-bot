@@ -51,8 +51,12 @@ sagis-discord-bot/
 ├─ AGENTS.md                                             # กฎสำหรับ AI agent
 ├─ CLAUDE.md                                             # ชี้ไปที่ AGENTS.md
 ├─ DISCORD_VOICE_GUARD_INITIAL_REQUIREMENTS(1).md
+├─ DEPLOY_RENDER.md                            # ขั้นตอน deploy บน Render + ข้อจำกัดที่ต้องรู้ก่อน
+├─ render.yaml                                 # Render Blueprint — 3 service (backend, web, redis)
 │
 ├─ backend/
+│    ├─ Dockerfile                                # image ของ API+bot — bun, ffmpeg, yt-dlp, deno
+│    ├─ .dockerignore
 │    ├─ .env                                                 # ไม่เข้า git — คัดลอกจาก .env.example, Bun โหลดให้เอง
 │    ├─ .env.example
 │    ├─ .gitignore
@@ -109,13 +113,12 @@ sagis-discord-bot/
 │         │    ├─ voice-guard/
 │         │    │    ├─ voice-event.ts            # แยก JOIN/LEAVE/MOVE/STATE_CHANGE (BR-01)
 │         │    │    ├─ event-dedupe.ts         # กัน event ซ้ำจาก gateway resume
-│         │    │    ├─ pending-evaluation.ts # grace period / network reconnect tolerance
 │         │    │    ├─ moderator-action.ts # ตรวจว่า moderator เป็นผู้ย้าย/ตัดออก
 │         │    │    ├─ rule-service.ts         # ค่ากฎ + upsert + change history (BR-02)
 │         │    │    ├─ schedule-service.ts # เลือกช่วงเวลาที่ทับค่ากฎ (Phase 4B)
 │         │    │    ├─ escalation.ts             # progressive cooldown + เพดาน (Phase 4B)
 │         │    │    ├─ exemption-service.ts # bot/user/role ที่ยกเว้น (FR-BOT-07)
-│         │    │    ├─ leave-tracker.ts        # บันทึกและนับ sliding window
+│         │    │    ├─ activity-tracker.ts    # บันทึกทุกเหตุการณ์ + เงื่อนไข "นับได้" ที่เดียว
 │         │    │    ├─ permission-service.ts # Connect override ฝั่ง gateway (BR-03, AC-07)
 │         │    │    ├─ channel-resolver.ts # หา voice channel จาก cache/fetch
 │         │    │    ├─ cooldown-service.ts # lock / release + retry backoff (BR-05)
@@ -405,6 +408,7 @@ Frontend
 | ตัวแปร | ค่าเริ่มต้น | หน้าที่ |
 |---|---|---|
 | `NEXT_PUBLIC_API_BASE_URL` | `http://localhost:3001` | Base URL ของ backend API |
+| `API_PROXY_TARGET` | _(ว่าง)_ | Base URL ของ backend ที่ Next.js proxy `/api/*` ไปให้ — ตั้งเฉพาะตอน deploy ข้ามโดเมน ปล่อยว่างตอน dev (ดู `DEPLOY_RENDER.md`) |
 
 Root — ไม่มีตัวแปรของตัวเอง
 
@@ -524,7 +528,9 @@ Bot กับ API เป็นคนละ process จึงมีสองเ�
 | Model | หน้าที่ |
 |---|---|
 | `VoiceRule` | กฎต่อ channel — window, allowed count, cooldown, enabled, version |
-| `VoiceLeaveEvent` | ประวัติการออก + `ignoredAt`/`ignoredReason` สำหรับ event ที่ไม่นับ |
+| `VoiceActivityEvent` | ประวัติ **ทุกเหตุการณ์** เข้า/ออก/ย้าย — `eventType` แยกประเภท, `ignoredAt`/`ignoredReason` บอกว่าทำไมไม่ถูกนับ (เดิมชื่อ `VoiceLeaveEvent` ที่เก็บแค่การออก) |
+| `ScheduledRule` | ช่วงวัน–เวลาที่ทับค่ากฎของ channel รองรับช่วงข้ามคืน (Phase 4B) |
+| `VoiceAppeal` | คำร้องขอปลดระงับ — `pendingKey` กันยื่นซ้ำ และการยื่น **ไม่ปลดล็อกเอง** (Phase 4A) |
 | `VoiceCooldown` | สถานะการระงับ + `originalConnectState` + retry state |
 | `AuditLog` | Lock, Unlock, Rule change, Error |
 | `GuildExemption` | รายชื่อ user/role ที่ยกเว้น |
@@ -677,6 +683,10 @@ requirements doc วางแผนให้มี `src/features/` และ `sr
 
 | วันที่ | การเปลี่ยนแปลง |
 |---|---|
+| 2026-09-02 | ยกเลิก grace period ทั้งหมด — ลบ `pending-evaluation.ts`, `LEAVE_GRACE_PERIOD_SECONDS`, `LEAVE_GRACE_MAX_FORGIVEN` และการยกให้เมื่อกลับเข้าห้องเร็ว ทุกครั้งที่ออกถูกตัดสินทันที · เหตุผล: ระบบแยก "เน็ตหลุด" จาก "กดออกเอง" ไม่ได้จริง ทั้งสองส่งสัญญาณเหมือนกันเป๊ะ การยกให้จึงกลายเป็นช่องหลบ BR-02 ทั้งข้อ (พบจากการทดสอบจริง: ออก 5 ครั้งไม่ถูกระงับเลย) · ผลพลอยได้คือ `Connect = Deny` ถูกตั้งขณะสมาชิกอยู่นอกห้องเสมอ ตรงกับ AC-01 มากกว่าเดิม |
+| 2026-09-02 | `VoiceLeaveEvent` → **`VoiceActivityEvent`** — บันทึก **ทุกเหตุการณ์** เข้า/ออก/ย้าย เสมอ แม้สมาชิกถูกยกเว้น กฎปิด หรือ moderator เป็นผู้ย้าย · เพิ่ม `eventType` และเหตุผลใหม่ `EXEMPT_MEMBER`, `RULE_DISABLED`, `MOVE_NOT_COUNTED`, `SYSTEM_MOVE` · เงื่อนไข "นับได้" ย้ายไปอยู่ที่ `countCountableLeaves()` ที่เดียว ไม่กระจายตามจุดที่ `return` ออกก่อนบันทึก · เหตุผล: เดิมประวัติของสมาชิกที่ถูกยกเว้นว่างเปล่าทั้งหมดโดยไม่มีอะไรบอก และไม่มีการบันทึกการเข้าห้องเลย · `leave-tracker.ts` → `activity-tracker.ts` |
+| 2026-09-02 | `/ai` ตอบความรู้ทั่วไปได้ (`ask.v2`) — prompt แยกสองชั้น: ข้อเท็จจริงของ server ต้องมาจาก facts และอ้าง id ส่วนความรู้ทั่วไปตอบจากตัวโมเดลได้ แต่ต้องบอกให้ชัดว่า ประโยคไหนอยู่ชั้นไหน · เพิ่ม `needsWeb`/`webQuery` ให้โมเดลตัดสินเองว่าต้องค้นเว็บไหม แทนเงื่อนไข `!confident` เดิมที่ส่งคำถามเกี่ยวกับ server ออกไป Tavily เปล่า ๆ (ขัด NFR-AI-08) · `web:true` เปลี่ยนความหมายเป็น "บังคับค้น" · ทดสอบกับ Gemini จริงทั้ง 3 เคส |
+| 2026-09-02 | เอกสารตรงกับโค้ด — เพิ่ม `activity-tracker.ts` ใน tree, ลบ `leave-tracker.ts` และ `pending-evaluation.ts`, เพิ่ม model `ScheduledRule`/`VoiceActivityEvent`/`VoiceAppeal` ในตาราง Data model, เขียนตาราง API Endpoints ใหม่ให้ครบทั้ง 53 เส้นทาง (ตกไป 24), เพิ่มหัวข้อ Slash Commands ทั้ง 26 คำสั่ง และเขียนหัวข้อสถานะใหม่ให้ครอบ Phase 4C/5/7 |
 | 2026-08-28 | **Overview กับ Reports ตอบคนละคำถาม** — Overview ตอบว่า "ตอนนี้มีอะไรต้องทำไหม" จึงเขียน `GET /stats` ใหม่เป็นสามกลุ่ม (`queue` / `live` / `last24h` พร้อมยอดของ 24 ชม. ก่อนหน้าไว้เทียบ) เพิ่มคิวที่เดิมมองไม่เห็นจนกว่าจะเข้าไปเปิดหน้านั้นเอง (คำร้องที่รอตัดสิน, cooldown สถานะ `FAILED` ที่ไม่หายเองตามเวลา) และ**เติมชื่อห้องให้ `topChannels`** ที่เดิมส่งกลับแค่ snowflake ให้หน้าเว็บแสดงดิบ ๆ · ตัดการ์ด Export configuration ออกเพราะซ้ำกับ Settings และใช้ `<a href>` ข้าม origin ซึ่งเป็นวิธีที่ `settings/page.tsx` เลิกใช้ไปแล้ว · Reports ตอบว่า "กฎที่ตั้งไว้ได้ผลไหม" จึงเพิ่ม `modules/reporting/enforcement-service.ts` + `GET /reports/enforcement` (กรวย event → เตือน → ระงับ → คำร้อง → อนุมัติ, คำเตือนที่ส่งไม่ถึง, ยอดต่อห้องเทียบกับกฎของห้องนั้น, คนที่ถูกระงับซ้ำ, เหตุผลที่ event ถูกตัดออก, ความน่าเชื่อถือของการปลดล็อก) และเพิ่ม `byHour` (ตารางชั่วโมง × วัน) กับยอดของช่วงก่อนหน้าให้ `GET /reports/voice` · ทั้งสอง endpoint ส่ง retention ของตารางที่ตัวเองอ่านกลับมาด้วย เพราะช่วงที่ยาวเกินอายุข้อมูลจะดูเหมือน "ไม่มีคนใช้" แทนที่จะเป็น "ข้อมูลถูกลบไปแล้ว" |
 | 2026-08-28 | เพิ่ม script `typecheck` ให้ `frontend/package.json` (`tsc --noEmit`) และเปลี่ยน `typecheck` ที่ root จากที่ชี้ backend อย่างเดียวเป็น `typecheck:backend` + `typecheck:web` ตามแบบแผนเดียวกับ `lint`/`build` — เดิม `bun run typecheck` ที่ root ตรวจแค่ครึ่งโปรเจกต์แล้วรายงานว่าผ่าน ซึ่งอ่านได้ว่าทั้งโปรเจกต์ผ่าน · frontend ไม่มี typecheck ของตัวเองเลย type จึงถูกตรวจตอน `next build` เท่านั้น |
 | 2026-08-28 | **Operations** — เพิ่ม `modules/notifications/mod-log.ts` ประกาศ lock/unlock/appeal เข้าห้องของผู้ดูแล (`GuildSettings.modLogChannelId`) โดยส่งผ่าน **REST ไม่ใช่ gateway client** เพราะเหตุการณ์ครึ่งหนึ่งเกิดใน process ของ API ที่ไม่มี client · ขยาย `sendChannelMessage()` ให้รับ `suppressMentions` แทนการเพิ่มฟังก์ชันตัวที่สอง (มีอยู่แล้วในไฟล์) และ mod-log ปิด mention ทั้งหมดเพราะคนที่ถูกระงับได้ DM ไปแล้ว ไม่ควรถูกเรียกชื่อซ้ำในห้องที่ตัวเองเข้าไม่ได้ · เพิ่ม `/diagnostics` (`bot/commands/diagnostics-command.ts`) ตรวจสิทธิ์ระดับ server, สิทธิ์รายห้อง**เฉพาะห้องที่มีกฎเปิดอยู่**, ค่าที่ตั้งไว้ยังชี้ไปห้องที่มีอยู่จริงไหม และงานที่ค้าง — ตอบคำถามที่เดิมรู้ตอนบังคับกฎล้มไปแล้วหนึ่งครั้ง · เพิ่ม `api/routes/config.ts` export/import การตั้งค่าเป็น JSON โดย **ไม่มี credential และไม่มีประวัติของสมาชิก** (AC-AI-06 + retention ตาม §11) และ import เป็น merge ไม่ใช่ replace เพราะไฟล์เก่าหนึ่งไฟล์ไม่ควรลบงานทั้งเดือนได้ด้วยการกดผิดครั้งเดียว · audit action `CONFIG_EXPORTED`/`CONFIG_IMPORTED` · หน้า Settings เพิ่มช่อง mod-log และปุ่ม Download/Restore |
@@ -713,4 +723,6 @@ requirements doc วางแผนให้มี `src/features/` และ `sr
 | 2026-08-11 | เพิ่ม `.env` / `.env.example` ที่ root เป็นสารบัญรวม env, เพิ่มหัวข้อ Environment Variables และกฎซิงก์ env |
 | 2026-08-11 | Phase 2 — เพิ่ม `event-dedupe.ts`, `pending-evaluation.ts`, `moderator-action.ts`, `warning-service.ts`, `reconciliation.ts`, `modules/monitoring/`, `modules/settings/`, `jobs/{index,sweep,cooldown-queue,retention-job}.ts` และ model `GuildSettings`, `VoiceWarning`, `SystemAlert` |
 | 2026-08-11 | Phase 3 — เพิ่ม `modules/auth/`, `modules/discord/`, `api/{plugins,lib}/`, route ทั้ง 7 ไฟล์, `shared/permission-bits.ts`, `voice-guard/manual-unlock.ts`, model `AdminSession`, `RuleChangeHistory` และ Dashboard UI ทั้งหมดใน `frontend/src/` |
+| 2026-09-11 | เตรียม deploy บน Render — เพิ่ม `backend/Dockerfile`, `frontend/Dockerfile`, `.dockerignore` ทั้งสองฝั่ง, `render.yaml`, `DEPLOY_RENDER.md`, script `start:all` ของ backend, `rewrites()` ใน `next.config.ts` และ env `API_PROXY_TARGET` |
+| 2026-09-11 | `startMusicControlServer()` จับ error ของ `listen()` แล้วคืน `null` แทนที่จะปล่อยให้ `startBot()` ล้ม — เพิ่ม `AlertKind.MusicControlUnavailable` (พบตอนทดสอบ: port ชนทำให้ bot ตายทั้งตัว ทั้งที่ gateway และ rule engine ขึ้นครบแล้ว) |
 | 2026-08-22 | เพิ่ม model `BotGuild`, guild lifecycle events, boot/periodic registry sync และ incremental migration สำหรับรองรับ Bot หลาย Server |

@@ -13,6 +13,7 @@
         "build": "tsc",
         "start": "bun dist/server.js",
         "start:bot": "bun dist/bot.js",
+        "start:all": "concurrently -k -n api,bot -c blue,magenta \"bun src/server.ts\" \"bun src/bot.ts\"",
         "typecheck": "tsc --noEmit",
         "lint": "eslint .",
         "db:generate": "prisma generate",

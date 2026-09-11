@@ -1,0 +1,12 @@
+# ห้ามให้ .env หลุดเข้า image — ค่าจริงต้องมาจาก Render dashboard เท่านั้น (NFR-02)
+.env
+.env.*
+!.env.example
+
+node_modules
+dist
+*.log
+*.tmp.ts
+
+# ไฟล์ที่ Prisma สร้างใหม่ได้เองตอน generate
+prisma/generated

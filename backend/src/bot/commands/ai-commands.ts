@@ -118,7 +118,7 @@ export const aiCommand: CommandDefinition = {
         .addBooleanOption((option) =>
             option
                 .setName('web')
-                .setDescription('ค้นข้อมูลบนเว็บมาประกอบคำตอบด้วย'),
+                .setDescription('บังคับค้นเว็บ (ปกติ AI ตัดสินใจเองว่าต้องค้นไหม)'),
         )
         .toJSON(),
 
@@ -220,16 +220,23 @@ export const aiCommand: CommandDefinition = {
         }
 
         /**
-         * ข้อมูลใน DB ตอบไม่ได้ → ค้นเว็บต่อให้ ถ้าผู้ดูแลเปิดไว้
+         * ค้นเว็บต่อเมื่อ **โมเดลบอกเองว่าต้องค้น** ไม่ใช่เมื่อมันไม่มั่นใจ
          *
-         * เปิดจากหน้า AI ของ Dashboard ไม่ใช่ค่าเริ่มต้น เพราะการค้นเว็บส่งคำถาม
-         * ออกไปยัง search provider ซึ่งเป็นปลายทางเพิ่มที่ §11 กำหนดให้ผู้ดูแล
-         * ต้องรู้ตัว และกินโควตา Tavily ที่มีเพดานต่อวันของทั้งระบบ
+         * เดิมเงื่อนไขคือ `!result.confident` ซึ่งผิดทางสองอย่าง:
          *
-         * ยอมรับผลของ fallback เฉพาะเมื่อมันมั่นใจ — ถ้าเว็บก็ตอบไม่ได้ ให้แสดง
-         * คำตอบเดิมที่บอกตรง ๆ ว่าไม่มีข้อมูล ดีกว่าเปลี่ยนไปเป็นคำตอบลอย ๆ จากเว็บ
+         * 1. คำถามเกี่ยวกับ server ที่ฐานข้อมูลไม่มีคำตอบ ก็จะถูกส่งออกไปหา
+         *    search provider ทั้งที่เว็บไม่มีทางรู้ข้อมูลภายในของ server นี้ —
+         *    เสียโควตาเปล่าและส่งข้อความของผู้ใช้ออกนอกระบบโดยไม่จำเป็น
+         *    ซึ่งขัดกับ data minimization ใน NFR-AI-08
+         * 2. คำถามทั่วไปที่โมเดลตอบเองได้ ไม่ต้องค้นเลย
+         *
+         * `needsWeb` มาจากโมเดลที่เห็นทั้งคำถามและ facts แล้ว จึงแยกได้ว่า
+         * "ไม่รู้เพราะข้อมูลไม่อยู่ในระบบ" ต่างจาก "ไม่รู้เพราะต้องดูข้อมูลปัจจุบัน"
+         *
+         * `aiWebFallback` ยังเป็นด่านของผู้ดูแลอยู่ เพราะการค้นเว็บส่งคำถามออกไป
+         * ยังปลายทางเพิ่มที่ §11 กำหนดให้ผู้ดูแลต้องรู้ตัว
          */
-        if (!result.confident && settings.aiWebFallback) {
+        if (result.needsWeb && settings.aiWebFallback) {
             const web = await askWeb({
                 guildId,
                 actorUserId: interaction.user.id,
@@ -238,6 +245,8 @@ export const aiCommand: CommandDefinition = {
                 channelNames,
                 roleNames,
                 includeServerFacts: true,
+                // โมเดลเสนอคำค้นที่แคบกว่าคำถามเต็มประโยคมาให้
+                searchQuery: result.webQuery,
             });
 
             if (web.ok && web.confident) {
@@ -254,6 +263,19 @@ export const aiCommand: CommandDefinition = {
         // FR-AI-11 — ต้องเห็นชัดว่าคำตอบนี้ข้อมูลไม่พอ ไม่ใช่กลบไว้
         if (!result.confident) {
             lines.push('', '⚠️ ข้อมูลไม่พอจะยืนยันคำตอบนี้');
+        }
+
+        /**
+         * โมเดลขอค้นเว็บแต่ค้นไม่ได้ — ต้องบอก ไม่ใช่แสดงคำตอบชั่วคราวเฉย ๆ
+         *
+         * ผู้ใช้ต้องรู้ว่าคำตอบนี้ยังไม่ได้ตรวจกับแหล่งภายนอก และรู้ว่าเปิดได้ที่ไหน
+         */
+        if (result.needsWeb && !settings.aiWebFallback) {
+            lines.push(
+                '',
+                '🔎 คำถามนี้ควรค้นข้อมูลปัจจุบันประกอบ แต่โหมดค้นเว็บปิดอยู่ — ' +
+                    'ใช้ `/ai web:true` หรือเปิดในหน้า AI ของ Dashboard',
+            );
         }
 
         if (result.limitations) {
